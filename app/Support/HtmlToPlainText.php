@@ -8,12 +8,13 @@ use DOMNode;
 use DOMText;
 
 /**
- * Convert the HTML of imported questions (ExamView / Blackboard) into the plain text
+ * Convert the HTML of imported questions (ExamView / Blackboard, Moodle) into the plain text
  * the quiz renderer understands, without losing meaning:
  *  - entities such as &lt; are decoded only after the markup is parsed, so "x < 7" survives;
  *  - paragraphs, line breaks, lists and table rows keep their line structure;
  *  - <sub>/<sup> become Unicode (H₂O, x²) or inline LaTeX \(^{...}\) rendered by KaTeX;
- *  - images are reported to a callback that returns the placeholder to show in the text.
+ *  - images are reported to a callback that returns the placeholder to show in the text;
+ *  - on request, bold, italic and underline stay as the editor's <b>, <i> and <u> (see RichText).
  */
 class HtmlToPlainText
 {
@@ -52,11 +53,31 @@ class HtmlToPlainText
     ];
 
     /**
+     * Whether bold, italic and underline are kept as the editor's <b>, <i> and <u> (see RichText).
+     */
+    protected bool $keepFormatting = false;
+
+    /**
      * Convert an HTML fragment to plain text.
      *
      * @param  (callable(string): string)|null  $onImage  Receives the image src and returns the text to put in its place.
+     * @param  bool  $keepFormatting  Keep bold, italic and underline as <b>, <i> and <u> (Moodle import).
      */
-    public function convert(string $html, ?callable $onImage = null): string
+    public function convert(string $html, ?callable $onImage = null, bool $keepFormatting = false): string
+    {
+        $this->keepFormatting = $keepFormatting;
+
+        try {
+            return $this->convertHtml($html, $onImage);
+        } finally {
+            $this->keepFormatting = false;
+        }
+    }
+
+    /**
+     * @param  (callable(string): string)|null  $onImage
+     */
+    protected function convertHtml(string $html, ?callable $onImage): string
     {
         if (trim($html) === '') {
             return '';
@@ -127,8 +148,8 @@ class HtmlToPlainText
                 $tag === 'sub' => $this->script(trim($this->render($child, $onImage)), self::SUBSCRIPTS, '_'),
                 $tag === 'li' => "\n- ".trim($this->render($child, $onImage))."\n",
                 $tag === 'tr' => "\n".$this->renderRow($child, $onImage)."\n",
-                in_array($tag, self::BLOCK_ELEMENTS, true) => "\n".$this->render($child, $onImage)."\n",
-                default => $this->render($child, $onImage),
+                in_array($tag, self::BLOCK_ELEMENTS, true) => "\n".$this->formatted($child, $this->render($child, $onImage))."\n",
+                default => $this->formatted($child, $this->render($child, $onImage)),
             };
         }
 
@@ -153,12 +174,39 @@ class HtmlToPlainText
     }
 
     /**
+     * The rendered content of an element in the editor's bold, italic and underline tags, when
+     * formatting is kept: from the tag (<strong>, <em>, ...) or its inline style (TinyMCE, Atto).
+     */
+    protected function formatted(DOMElement $element, string $content): string
+    {
+        if (! $this->keepFormatting || trim($content) === '') {
+            return $content;
+        }
+
+        $tag = strtolower($element->tagName);
+        $style = strtolower((string) preg_replace('/\s+/', '', $element->getAttribute('style')));
+
+        $wrappers = array_keys(array_filter([
+            'b' => in_array($tag, ['b', 'strong'], true) || preg_match('/font-weight:(bold|bolder|[6-9]00)/', $style) === 1,
+            'i' => in_array($tag, ['i', 'em'], true) || str_contains($style, 'font-style:italic'),
+            'u' => in_array($tag, ['u', 'ins'], true) || preg_match('/text-decoration(-line)?:[^;]*underline/', $style) === 1,
+        ]));
+
+        foreach ($wrappers as $wrapper) {
+            $content = "<{$wrapper}>{$content}</{$wrapper}>";
+        }
+
+        return $content;
+    }
+
+    /**
      * Write sub/superscript text with Unicode characters, or LaTeX when no Unicode form exists.
      *
      * @param  array<string, string>  $map
      */
     protected function script(string $text, array $map, string $latexOperator): string
     {
+        $text = RichText::plain($text);
         if ($text === '') {
             return '';
         }

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Support\HtmlToPlainText;
+use App\Support\ImportedGrid;
 use App\Support\MediaUrl;
 use DOMDocument;
 use DOMElement;
@@ -102,6 +103,19 @@ class ExamViewImportService
     ) {}
 
     /**
+     * What to do with a raw ExamView bank (.bnk) or test (.tst): its format is ExamView's own, so
+     * it is exported from ExamView first.
+     */
+    public static function rawExamViewFileMessage(string $fileName): string
+    {
+        $extension = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
+
+        return 'Berkas '.$fileName.' adalah berkas .'.$extension.' mentah ExamView yang formatnya hanya dapat dibaca aplikasi ExamView. '
+            .'Buka berkas tersebut di ExamView Test Generator, klik menu File -> Export -> Blackboard 7.1-9.0 (atau Blackboard 6.0-7.0), '
+            .'lalu unggah file ZIP hasil ekspor tersebut.';
+    }
+
+    /**
      * Problems found during the last import (missing images, unsupported question types, ...).
      *
      * @return list<string>
@@ -136,13 +150,6 @@ class ExamViewImportService
         try {
             $this->indexEntries();
 
-            // Check if user accidentally zipped a raw .bnk file instead of exporting
-            foreach ($this->entries as $path => $entry) {
-                if (str_ends_with(strtolower($path), '.bnk')) {
-                    throw new \RuntimeException('Berkas ZIP memuat berkas .bnk mentah ('.basename($entry).'). Falcon Forms membutuhkan file ZIP hasil ekspor ExamView. Silakan buka bank soal di aplikasi ExamView Test Generator, klik menu File -> Export -> Blackboard 7.1-9.0 (atau Blackboard 6.0-7.0), lalu unggah file ZIP hasil ekspor tersebut.');
-                }
-            }
-
             $resources = $this->discoverResources();
 
             if ($resources === []) {
@@ -150,6 +157,14 @@ class ExamViewImportService
                 $docxFiles = $this->findDocxFiles();
                 if ($docxFiles !== []) {
                     return $this->parseDocxFromZip($docxFiles);
+                }
+
+                // A raw ExamView bank or test zipped instead of an export. A ZIP holding the export
+                // next to its .bnk is read like any export.
+                foreach ($this->entries as $path => $entry) {
+                    if (in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), ['bnk', 'tst'], true)) {
+                        throw new \RuntimeException(self::rawExamViewFileMessage(basename($entry)));
+                    }
                 }
 
                 $foundFiles = array_slice(array_map('basename', array_values($this->entries)), 0, 6);
@@ -409,7 +424,8 @@ class ExamViewImportService
         $kind = $this->questionKind($bbType) ?? $this->inferQtiKind($item);
 
         $media = [];
-        $title = $this->qtiPrompt($item, $baseDir, $media);
+        // A matching question may keep all its text in its statements, with an empty prompt.
+        $title = $this->qtiPrompt($item, $baseDir, $media, $kind === 'matching' ? 'Tentukan jawaban yang tepat untuk setiap pernyataan berikut.' : '');
         $points = $this->qtiPoints($item);
 
         return match ($kind) {
@@ -458,7 +474,7 @@ class ExamViewImportService
      *
      * @param  list<array<string, string>>  $media
      */
-    protected function qtiPrompt(SimpleXMLElement $item, string $baseDir, array &$media): string
+    protected function qtiPrompt(SimpleXMLElement $item, string $baseDir, array &$media, string $fallback = ''): string
     {
         $materials = $item->xpath('presentation//flow[@class="QUESTION_BLOCK"]//material');
 
@@ -467,8 +483,9 @@ class ExamViewImportService
         }
 
         $text = $this->renderMaterials($materials, $baseDir, $media);
+        $title = trim((string) ($item['title'] ?? ''));
 
-        return $this->finalTitle($text, $media, trim((string) ($item['title'] ?? '')));
+        return $this->finalTitle($text, $media, $title !== '' ? $title : $fallback);
     }
 
     /**
@@ -496,7 +513,7 @@ class ExamViewImportService
         }
 
         $options = $this->optionTexts($kind, $choices);
-        $positive = $this->qtiPositiveIdents($item);
+        $positive = $this->choiceIdents($item, array_column($choices, 'ident'), $this->qtiPositiveIdents($item));
 
         if ($kind === 'multipleanswer') {
             $correct = [];
@@ -707,9 +724,27 @@ class ExamViewImportService
             }
         }
 
+        return $this->matchingQuestion($title, $media, $points, $rows, $columns, $answer);
+    }
+
+    /**
+     * A matching grid: columns with the same text merged, a key in the order of the rows mixed.
+     *
+     * @param  list<array<string, string>>  $media
+     * @param  list<string>  $rows
+     * @param  list<string>  $columns
+     * @param  array<int, int>  $answer
+     * @return array<string, mixed>
+     */
+    protected function matchingQuestion(string $title, array $media, int $points, array $rows, array $columns, array $answer): array
+    {
         if (count($answer) < count($rows)) {
             $this->warn('sebagian pasangan jawaban menjodohkan tidak ditemukan, periksa kunci jawabannya.');
         }
+
+        [$columns, $answer] = ImportedGrid::mergeDuplicateColumns($columns, $answer);
+        [$columns, $answer] = ImportedGrid::mixDiagonalColumns($columns, $answer, $title.implode("\n", $rows));
+        ksort($answer);
 
         return $this->question('Multiple-choice grid', $title, $media, $points, rows: $rows, columns: $columns, answer: (object) $answer);
     }
@@ -731,9 +766,48 @@ class ExamViewImportService
             $idents[] = (string) $label['ident'];
         }
 
-        $sequence = $this->qtiPositiveIdents($item);
+        $sequence = $this->choiceIdents($item, $idents, $this->qtiPositiveIdents($item));
 
         return $this->orderingQuestion($title, $media, $points, $rows, $idents, $sequence);
+    }
+
+    /**
+     * The key as idents of the choices. ExamView writes the key of a multiple answer question by
+     * position from 0 (answer_0 is the first choice) while it numbers the choices from answer_1,
+     * so "answer_1" in the key is the second choice. When the key names an ident that is no
+     * choice and every ident it names is a position, the idents are read as positions.
+     *
+     * @param  list<string>  $choiceIdents
+     * @param  list<string>  $positive
+     * @return list<string>
+     */
+    protected function choiceIdents(SimpleXMLElement $item, array $choiceIdents, array $positive): array
+    {
+        $isChoice = fn (string $ident): bool => array_filter($choiceIdents, fn (string $choice): bool => strcasecmp($choice, $ident) === 0) !== [];
+
+        // Every ident the key names, also the ones that must not be chosen (<not>).
+        $named = $positive;
+        foreach ($this->qtiCorrectConditions($item) as $condition) {
+            foreach ($condition->xpath('conditionvar//varequal') ?: [] as $value) {
+                $named[] = trim((string) $value);
+            }
+        }
+        $named = array_values(array_unique(array_filter($named, fn (string $ident): bool => $ident !== '')));
+
+        if ($named === [] || array_filter($named, fn (string $ident): bool => ! $isChoice($ident)) === []) {
+            return $positive;
+        }
+
+        foreach ($named as $ident) {
+            if (! preg_match('/(\d+)$/', $ident, $match) || (int) $match[1] >= count($choiceIdents)) {
+                return $positive;
+            }
+        }
+
+        return array_map(
+            fn (string $ident): string => preg_match('/(\d+)$/', $ident, $match) ? $choiceIdents[(int) $match[1]] : $ident,
+            $positive,
+        );
     }
 
     /**
@@ -1011,11 +1085,7 @@ class ExamViewImportService
             }
         }
 
-        if (count($answer) < count($rows)) {
-            $this->warn('sebagian pasangan jawaban menjodohkan tidak ditemukan, periksa kunci jawabannya.');
-        }
-
-        return $this->question('Multiple-choice grid', $title, $media, $points, rows: $rows, columns: $columns, answer: (object) $answer);
+        return $this->matchingQuestion($title, $media, $points, $rows, $columns, $answer);
     }
 
     /**
@@ -1163,6 +1233,10 @@ class ExamViewImportService
         if (count($answer) < count($rows)) {
             $this->warn('urutan jawaban yang benar tidak lengkap, periksa kunci jawabannya.');
         }
+
+        // Items listed in their right order would show the answer: mix them.
+        [$rows, $answer] = ImportedGrid::mixDiagonalRows($rows, $answer, $title.implode("\n", $rows));
+        ksort($answer);
 
         return $this->question('Multiple-choice grid', $title, $media, $points, rows: $rows, columns: $columns, answer: (object) $answer);
     }

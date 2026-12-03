@@ -108,6 +108,7 @@ import {
     CornerDownRight,
     GitBranch,
     Globe,
+    GraduationCap,
 } from 'lucide-vue-next';
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import MediaLightboxModal from '@/components/MediaLightboxModal.vue';
@@ -280,7 +281,8 @@ const openLightbox = (media: any) => {
 };
 const docxFileInput = ref<HTMLInputElement | null>(null);
 const examviewFileInput = ref<HTMLInputElement | null>(null);
-const importSource = ref<'examview' | 'docx' | 'bank'>('examview');
+const moodleFileInput = ref<HTMLInputElement | null>(null);
+const importSource = ref<'examview' | 'moodle' | 'docx' | 'bank'>('examview');
 const isImportModalOpen = ref(false);
 const isImportingFile = ref(false);
 const importError = ref('');
@@ -1952,7 +1954,11 @@ const handleImportDocxFile = async (event: Event) => {
     }
 };
 
-const handleImportExamViewFile = async (event: Event) => {
+/**
+ * ExamView (.zip) and Moodle XML: the server reads the file and returns the questions with their
+ * media, the Pembahasan and "title and description" items (Moodle descriptions, Cloze texts).
+ */
+const importQuestionPackage = async (event: Event, endpoint: string, source: string, fallbackError: string) => {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
 
@@ -1969,7 +1975,7 @@ const handleImportExamViewFile = async (event: Event) => {
     formData.append('file', file);
 
     try {
-        const response = await axios.post('/questions/import-examview', formData, {
+        const response = await axios.post(endpoint, formData, {
             headers: {
                 'Content-Type': 'multipart/form-data',
             },
@@ -1978,9 +1984,10 @@ const handleImportExamViewFile = async (event: Event) => {
         const importedQuestions = response.data.questions;
         if (Array.isArray(importedQuestions) && importedQuestions.length > 0) {
             importedQuestions.forEach((q: any) => {
+                const isContent = CONTENT_ITEM_TYPES.includes(q.type);
                 const question: Question = {
                     id: nextQuestionId++,
-                    title: q.title || UNTITLED_QUESTION,
+                    title: isContent ? q.title || '' : q.title || UNTITLED_QUESTION,
                     description: q.description || '',
                     type: q.type || 'Multiple choice',
                     options: Array.isArray(q.options) ? [...q.options] : [],
@@ -1995,33 +2002,51 @@ const handleImportExamViewFile = async (event: Event) => {
                     required: !!q.required,
                     media: Array.isArray(q.media) ? [...q.media] : [],
                     points: q.points ?? 1,
+                    // Moodle: the general feedback, the feedback of each answer and the hints.
+                    ...(q.explanation ? { explanation: q.explanation } : {}),
                 };
                 form.questions.push(question);
                 activeQuestionId.value = question.id;
             });
 
+            const questionCount = importedQuestions.filter((q: any) => !CONTENT_ITEM_TYPES.includes(q.type)).length;
             activeTab.value = 'questions';
-            markChanged(`${importedQuestions.length} soal ExamView berhasil diimpor`);
+            markChanged(`${questionCount} soal ${source} berhasil diimpor`);
 
             // Keep the dialog open when some questions need attention (missing image, answer key, ...).
             const warnings: string[] = Array.isArray(response.data.warnings) ? response.data.warnings : [];
             if (warnings.length > 0) {
                 importWarnings.value = warnings;
-                importSummary.value = `${importedQuestions.length} soal berhasil diimpor. Periksa catatan berikut:`;
+                importSummary.value = `${questionCount} soal berhasil diimpor. Periksa catatan berikut:`;
             } else {
                 isImportModalOpen.value = false;
             }
         } else {
-            importError.value = 'Tidak ada pertanyaan valid yang ditemukan di dalam berkas ExamView.';
+            importError.value = `Tidak ada pertanyaan valid yang ditemukan di dalam berkas ${source}.`;
         }
     } catch (error: any) {
-        importError.value =
-            error.response?.data?.message || 'Gagal mengimpor file ExamView. Pastikan format berkas ZIP hasil ekspor Blackboard benar.';
+        importError.value = error.response?.data?.message || fallbackError;
     } finally {
         isImportingFile.value = false;
         input.value = '';
     }
 };
+
+const handleImportExamViewFile = (event: Event) =>
+    importQuestionPackage(
+        event,
+        '/questions/import-examview',
+        'ExamView',
+        'Gagal mengimpor file ExamView. Pastikan format berkas ZIP hasil ekspor Blackboard benar.',
+    );
+
+const handleImportMoodleFile = (event: Event) =>
+    importQuestionPackage(
+        event,
+        '/questions/import-moodle',
+        'Moodle',
+        'Gagal mengimpor file Moodle. Pastikan berkas .xml diekspor dengan pilihan "Moodle XML format".',
+    );
 
 const copyShareUrl = async () => {
     markChanged((await copyText(shareUrl.value)) ? 'Tautan disalin' : shareUrl.value);
@@ -2547,7 +2572,9 @@ watch(
 
         <section class="mx-auto grid max-w-[980px] grid-cols-1 gap-4 px-4 pb-28 pt-5 sm:px-5 lg:grid-cols-[minmax(0,1fr)_60px] lg:pb-5">
             <input ref="docxFileInput" type="file" accept=".docx" class="hidden" @change="handleImportDocxFile" />
-            <input ref="examviewFileInput" type="file" accept=".zip" class="hidden" @change="handleImportExamViewFile" />
+            <!-- .bnk/.tst can be picked too: the server then explains how to export them from ExamView. -->
+            <input ref="examviewFileInput" type="file" accept=".zip,.bnk,.tst" class="hidden" @change="handleImportExamViewFile" />
+            <input ref="moodleFileInput" type="file" accept=".xml,text/xml,application/xml" class="hidden" @change="handleImportMoodleFile" />
             <div class="space-y-4">
                 <p class="text-sm font-medium text-slate-500" :style="activeDesignVariables ? { color: activeDesignVariables['--af-on-bg-muted'] } : undefined">{{ statusMessage }}</p>
 
@@ -5442,7 +5469,7 @@ watch(
             <section
                 :class="[
                     'max-h-[92vh] w-full space-y-5 overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl',
-                    importSource === 'bank' ? 'max-w-2xl' : 'max-w-lg',
+                    importSource === 'bank' ? 'max-w-2xl' : 'max-w-xl',
                 ]"
             >
                 <div class="flex items-center justify-between">
@@ -5452,7 +5479,7 @@ watch(
                     </button>
                 </div>
 
-                <!-- Segmented Tabs: ExamView (.zip), Word (.docx) and the question bank -->
+                <!-- Segmented Tabs: ExamView (.zip), Moodle XML, Word (.docx) and the question bank -->
                 <div class="flex rounded-2xl bg-slate-100 p-1">
                     <button
                         type="button"
@@ -5464,6 +5491,17 @@ watch(
                     >
                         <Archive class="h-4 w-4" />
                         ExamView (.zip)
+                    </button>
+                    <button
+                        type="button"
+                        :class="[
+                            'flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition',
+                            importSource === 'moodle' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900',
+                        ]"
+                        @click="importSource = 'moodle'"
+                    >
+                        <GraduationCap class="h-4 w-4" />
+                        Moodle (.xml)
                     </button>
                     <button
                         type="button"
@@ -5521,6 +5559,7 @@ watch(
                             </div>
                             <span class="text-sm font-bold text-slate-800">Klik untuk memilih berkas ZIP</span>
                             <span class="mt-1 text-[11px] text-slate-500">Mendukung .zip Blackboard 6.0 - 7.0 dan 7.1 - 9.0 (maks. 64MB)</span>
+                            <span class="mt-0.5 text-[11px] text-slate-500">Berkas .bnk belum bisa langsung dibaca: ekspor dulu dari ExamView.</span>
                         </div>
 
                         <div
@@ -5543,6 +5582,60 @@ watch(
                             <span class="block font-extrabold">{{ importSummary }}</span>
                             <ul class="max-h-48 list-inside list-disc space-y-1 overflow-y-auto font-medium">
                                 <li v-for="(warning, warningIndex) in importWarnings" :key="`import-warning-${warningIndex}`">{{ warning }}</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Moodle XML Import Tab -->
+                <div v-else-if="importSource === 'moodle'" class="space-y-4">
+                    <div class="space-y-2 rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4 text-xs text-indigo-950">
+                        <span class="block font-bold text-indigo-900">Panduan Ekspor dari Moodle:</span>
+                        <ol class="list-inside list-decimal space-y-1 text-slate-600">
+                            <li>Buka kursus di Moodle, lalu <strong>Bank soal &gt; Ekspor</strong> (Question bank &gt; Export).</li>
+                            <li>Pilih format <strong>Moodle XML format</strong>, bukan Aiken, GIFT atau XHTML.</li>
+                            <li>Pilih <strong>kategori</strong> soal, lalu klik <strong>Ekspor soal ke berkas</strong>.</li>
+                            <li>Unggah berkas <strong>.xml</strong> hasil ekspor tersebut di bawah ini.</li>
+                        </ol>
+                        <p class="text-slate-600">
+                            Gambar, audio, rumus, kunci jawaban, poin dan umpan balik (menjadi pembahasan) ikut diimpor. Pilihan ganda, benar/salah,
+                            isian, esai, menjodohkan, mengurutkan, rumpang, seret-lepas, Cloze dan calculated didukung.
+                        </p>
+                    </div>
+
+                    <div class="space-y-3">
+                        <label class="block text-xs font-bold uppercase tracking-wider text-slate-600">Unggah Berkas Moodle XML</label>
+                        <div
+                            class="border-slate-250 hover:border-indigo-450 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-slate-50/30 p-6 transition-colors"
+                            @click="moodleFileInput?.click()"
+                        >
+                            <div class="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
+                                <GraduationCap class="h-6 w-6" />
+                            </div>
+                            <span class="text-sm font-bold text-slate-800">Klik untuk memilih berkas XML</span>
+                            <span class="mt-1 text-[11px] text-slate-500">Mendukung .xml hasil ekspor "Moodle XML format" (maks. 64MB)</span>
+                        </div>
+
+                        <div
+                            v-if="isImportingFile"
+                            class="flex items-center justify-center gap-2 rounded-xl bg-indigo-50/50 p-3 text-xs font-bold text-indigo-700"
+                        >
+                            <span class="mb-1 h-4 w-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent"></span>
+                            Sedang memproses soal dan gambar dari Moodle...
+                        </div>
+
+                        <div
+                            v-if="importError"
+                            class="flex gap-2 rounded-xl border border-red-100 bg-red-50/50 p-3.5 text-xs font-semibold text-red-600"
+                        >
+                            <span class="font-extrabold">Gagal:</span>
+                            <span>{{ importError }}</span>
+                        </div>
+
+                        <div v-if="importWarnings.length" class="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+                            <span class="block font-extrabold">{{ importSummary }}</span>
+                            <ul class="max-h-48 list-inside list-disc space-y-1 overflow-y-auto font-medium">
+                                <li v-for="(warning, warningIndex) in importWarnings" :key="`moodle-import-warning-${warningIndex}`">{{ warning }}</li>
                             </ul>
                         </div>
                     </div>

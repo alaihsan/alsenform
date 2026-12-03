@@ -122,6 +122,7 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
         Route::get('questions/import/template', [QuestionImportController::class, 'template'])->name('questions.import.template');
         Route::post('questions/import', [QuestionImportController::class, 'import'])->name('questions.import');
         Route::post('questions/import-examview', [QuestionImportController::class, 'importExamView'])->name('questions.import.examview');
+        Route::post('questions/import-moodle', [QuestionImportController::class, 'importMoodle'])->name('questions.import.moodle');
         Route::get('bank-soal', [QuestionBankController::class, 'page'])->name('question-bank.page');
         Route::get('add-ons', [AddonController::class, 'index'])->name('addons.index');
         Route::post('add-ons/{addon}', [AddonController::class, 'install'])->name('addons.install');
