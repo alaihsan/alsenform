@@ -1,10 +1,9 @@
 name: Laravel
 
+# CI berjalan di server sekolah (php artisan ci:run, ci:hooks, deploy): GitHub Actions berbayar.
+# Workflow ini hanya jalan bila dipicu manual dari tab Actions.
 on:
-  push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
+  workflow_dispatch:
 
 jobs:
   laravel-tests:

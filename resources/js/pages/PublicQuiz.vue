@@ -50,7 +50,7 @@ import MediaLightboxModal from '@/components/MediaLightboxModal.vue';
 import RespondentIdentityFields from '@/components/RespondentIdentityFields.vue';
 import InterviewScoreInput from '@/components/InterviewScoreInput.vue';
 import AudioPlayer from '@/components/audio/AudioPlayer.vue';
-import AudioRecorder from '@/components/audio/AudioRecorder.vue';
+import AudioUpload from '@/components/audio/AudioUpload.vue';
 import { durationLabel, formatAudioTime, type AudioClip } from '@/lib/audio';
 import { formatCountdown } from '@/lib/countdown';
 
@@ -3369,22 +3369,21 @@ const submitAnotherResponse = () => {
                                 @click="reRecording[question.id] = true"
                             >
                                 <Mic class="h-3.5 w-3.5" />
-                                Rekam ulang
+                                Ganti suara
                             </button>
                         </div>
                         <div v-else class="rounded-2xl border-2 border-dashed border-rose-200 bg-rose-50/30 p-4">
                             <p class="mb-3 text-sm text-slate-600">
                                 Jawab dengan suara Anda<template v-if="question.maxDuration">, paling lama {{ durationLabel(question.maxDuration) }}</template>.
-                                Tekan rekam, bicara dengan jelas, lalu tekan berhenti.
+                                Rekam jawaban dengan aplikasi perekam suara di HP, lalu tekan Upload suara dan pilih file rekamannya.
                             </p>
-                            <AudioRecorder
+                            <AudioUpload
                                 :max-seconds="question.maxDuration ?? null"
                                 :busy="isUploadingFor(question)"
                                 :progress="uploadProgress[question.id] ?? null"
                                 :error="uploadErrors[question.id]"
                                 :disabled="isLocked"
-                                record-label="Mulai rekam"
-                                @recorded="submitVoiceAnswer(question, $event)"
+                                @picked="submitVoiceAnswer(question, $event)"
                             />
                             <button
                                 v-if="voiceAnswerOf(question)"
@@ -3392,7 +3391,7 @@ const submitAnotherResponse = () => {
                                 class="mt-3 text-xs font-bold text-slate-500 underline-offset-2 hover:underline"
                                 @click="reRecording[question.id] = false"
                             >
-                                Batal, pakai rekaman sebelumnya
+                                Batal, pakai suara sebelumnya
                             </button>
                         </div>
                     </div>

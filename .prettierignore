@@ -1,1 +1,43 @@
 resources/js/components/ui/*
+
+# Belum dirapikan Prettier saat CI lokal dibuat (28 Nov 2026). Di sini supaya npm run format tidak
+# mengubah ribuan baris sekaligus. Hapus satu baris, jalankan npx prettier --write <file>, lalu
+# php artisan ci:run: file baru dan file lain wajib sudah rapi.
+resources/css/app.css
+resources/js/components/AccountMenu.vue
+resources/js/components/AppHeader.vue
+resources/js/components/DeleteUser.vue
+resources/js/components/FormCardPreview.vue
+resources/js/components/MediaLightboxModal.vue
+resources/js/components/RichContent.vue
+resources/js/components/addons/ExamTokenCard.vue
+resources/js/components/appearance/AppearancePreview.vue
+resources/js/components/appearance/AppearanceSettings.vue
+resources/js/components/audio/AudioPlayer.vue
+resources/js/components/form-editor/GradingPanel.vue
+resources/js/constants/form-editor.ts
+resources/js/layouts/AlsenformLayout.vue
+resources/js/layouts/auth/AuthSplitLayout.vue
+resources/js/layouts/settings/Layout.vue
+resources/js/lib/audio.ts
+resources/js/pages/Cohorts/Index.vue
+resources/js/pages/Cohorts/Show.vue
+resources/js/pages/Dashboard.vue
+resources/js/pages/Error.vue
+resources/js/pages/FormEditor.vue
+resources/js/pages/Help.vue
+resources/js/pages/License.vue
+resources/js/pages/PreviewSummary.vue
+resources/js/pages/Privacy.vue
+resources/js/pages/PublicQuiz.vue
+resources/js/pages/QuestionBank/Index.vue
+resources/js/pages/QuizRecap/Index.vue
+resources/js/pages/QuizResult.vue
+resources/js/pages/Reports/Activity.vue
+resources/js/pages/Reports/ServerErrors.vue
+resources/js/pages/Students/Index.vue
+resources/js/pages/Users/Index.vue
+resources/js/pages/settings/Password.vue
+resources/js/pages/settings/Profile.vue
+resources/js/theme/palette.js
+resources/js/types/index.ts

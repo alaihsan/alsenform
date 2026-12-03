@@ -67,10 +67,12 @@ class ServerErrorController extends Controller
      */
     public function show(ServerError $serverError, ActivityReport $report, Request $request): JsonResponse
     {
+        // MySQL and PostgreSQL read the JSON value as text; SQLite keeps it a number.
+        $serverErrorId = (new ActivityLog)->getConnection()->getDriverName() === 'sqlite' ? $serverError->id : (string) $serverError->id;
+
         $occurrences = ActivityLog::query()
             ->where('event', ActivityLog::SERVER_ERROR)
-            // Compared as text: PostgreSQL reads a JSON value with ->> as text.
-            ->where('meta->server_error_id', (string) $serverError->id)
+            ->where('meta->server_error_id', $serverErrorId)
             ->with(['user:id,name,email,nis,nip,kelas,role,is_admin', 'quizForm:id,title,slug,user_id,deleted_at'])
             ->latest('created_at')
             ->latest('id')

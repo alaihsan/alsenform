@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { ZoomIn, ZoomOut, RotateCcw, X, Maximize2 } from 'lucide-vue-next';
+import { ZoomIn, ZoomOut, RotateCcw, X } from 'lucide-vue-next';
 
 const props = defineProps<{
     show: boolean;

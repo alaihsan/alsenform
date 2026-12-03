@@ -45,7 +45,7 @@ import {
     VOICE_ANSWER_DURATIONS,
 } from '@/constants/form-editor';
 import AudioPlayer from '@/components/audio/AudioPlayer.vue';
-import AudioRecorder from '@/components/audio/AudioRecorder.vue';
+import AudioUpload from '@/components/audio/AudioUpload.vue';
 import { durationLabel, formatAudioSize, type AudioClip } from '@/lib/audio';
 import FormDesigner from '@/components/form-design/FormDesigner.vue';
 import { useCardReorder } from '@/composables/useCardReorder';
@@ -3189,13 +3189,13 @@ watch(
                                                             @input="markChanged('Keterangan audio diperbarui')"
                                                         />
                                                     </template>
-                                                    <AudioRecorder
+                                                    <AudioUpload
                                                         v-else
                                                         :busy="Boolean(media.isUploading)"
                                                         :progress="media.uploadProgress ?? null"
                                                         :error="media.uploadError"
-                                                        record-label="Rekam audio soal"
-                                                        @recorded="handleQuestionAudio(question, media, $event)"
+                                                        label="Upload suara soal"
+                                                        @picked="handleQuestionAudio(question, media, $event)"
                                                     />
                                                 </div>
 
@@ -3425,8 +3425,8 @@ watch(
                                             <p class="flex items-start gap-2 text-sm text-slate-600">
                                                 <Mic class="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
                                                 <span
-                                                    >Siswa menjawab dengan suara, seperti bagian speaking tes TOEFL: merekam langsung atau memilih file
-                                                    suara. Rekaman dikompres otomatis dan dinilai guru di tab Jawaban.</span
+                                                    >Siswa menjawab dengan suara, seperti bagian speaking tes TOEFL: merekam dengan aplikasi perekam suara di
+                                                    HP, lalu meng-upload file rekamannya. Suara dikompres otomatis dan dinilai guru di tab Jawaban.</span
                                                 >
                                             </p>
                                             <div class="flex flex-wrap items-center gap-1 text-xs">
@@ -3748,13 +3748,13 @@ watch(
                                                             Hapus suara
                                                         </button>
                                                     </div>
-                                                    <AudioRecorder
+                                                    <AudioUpload
                                                         v-else-if="canHaveOptionAudio(question) && openOptionAudioKey === optionAudioKey(question, optionIndex)"
                                                         compact
                                                         :busy="optionAudioState[optionAudioKey(question, optionIndex)]?.busy ?? false"
                                                         :progress="optionAudioState[optionAudioKey(question, optionIndex)]?.progress ?? null"
                                                         :error="optionAudioState[optionAudioKey(question, optionIndex)]?.error ?? ''"
-                                                        @recorded="handleOptionAudio(question, optionIndex, $event)"
+                                                        @picked="handleOptionAudio(question, optionIndex, $event)"
                                                     />
                                                     <!-- "Buka bagian berdasarkan jawaban": where this option sends the student -->
                                                     <div
@@ -3801,11 +3801,11 @@ watch(
                                                     ]"
                                                     :aria-label="`Tambah suara pilihan ${optionIndex + 1}`"
                                                     :aria-expanded="openOptionAudioKey === optionAudioKey(question, optionIndex)"
-                                                    title="Tambah suara (rekam atau unggah)"
+                                                    title="Tambah suara (upload file suara)"
                                                     data-testid="option-audio-toggle"
                                                     @click.stop="toggleOptionAudio(question, optionIndex)"
                                                 >
-                                                    <Mic class="h-4 w-4" />
+                                                    <Music class="h-4 w-4" />
                                                 </button>
                                                 <button
                                                     type="button"
@@ -4107,8 +4107,8 @@ watch(
                                     <button
                                         v-if="!isContentItem(question)"
                                         type="button"
-                                        aria-label="Tambah audio (rekam atau unggah)"
-                                        title="Tambah audio (rekam atau unggah)"
+                                        aria-label="Tambah audio (upload file suara)"
+                                        title="Tambah audio (upload file suara)"
                                         class="tool-button"
                                         data-testid="add-audio"
                                         @click.stop="addMediaToActiveQuestion('audio')"
@@ -5327,7 +5327,7 @@ watch(
                             class="mt-4 flex items-center gap-2 rounded-xl border border-dashed border-rose-200 bg-rose-50/40 p-4 text-sm text-slate-500"
                         >
                             <Mic class="h-4 w-4 text-rose-500" />
-                            Area rekam suara<template v-if="question.maxDuration"> · paling lama {{ durationLabel(question.maxDuration) }}</template>
+                            Tombol upload suara<template v-if="question.maxDuration"> · paling lama {{ durationLabel(question.maxDuration) }}</template>
                         </div>
                         <input
                             v-else-if="question.type === 'Date'"

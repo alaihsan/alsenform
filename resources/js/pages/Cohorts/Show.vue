@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import {
     Users,
     UserPlus,
@@ -11,14 +11,6 @@ import {
     Check,
     X,
     Loader2,
-    BookOpen,
-    School,
-    GraduationCap,
-    Calendar,
-    ChevronRight,
-    ClipboardList,
-    AlertCircle,
-    Plus,
 } from 'lucide-vue-next';
 import { useFlashMessages } from '@/composables/useFlashMessages';
 import { useToast } from '@/composables/useToast';

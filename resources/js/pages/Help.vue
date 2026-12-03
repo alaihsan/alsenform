@@ -131,8 +131,8 @@ const studentArticles: HelpArticle[] = [
         icon: Headphones,
         badge: 'Ujian',
         badgeColor: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        summary: 'Memutar audio soal, batas putar, pilihan bersuara, dan merekam jawaban suara.',
-        intro: 'Sebagian ujian memakai suara, seperti tes listening dan speaking TOEFL: soal yang didengarkan, pilihan jawaban bersuara, atau soal yang dijawab dengan merekam suara.',
+        summary: 'Memutar audio soal, batas putar, pilihan bersuara, dan meng-upload jawaban suara.',
+        intro: 'Sebagian ujian memakai suara, seperti tes listening dan speaking TOEFL: soal yang didengarkan, pilihan jawaban bersuara, atau soal yang dijawab dengan meng-upload rekaman suara.',
         points: [
             {
                 title: 'Memutar audio',
@@ -148,11 +148,7 @@ const studentArticles: HelpArticle[] = [
             },
             {
                 title: 'Jawaban Suara',
-                text: 'Tekan Rekam suara, izinkan mikrofon, bicara, lalu tekan Berhenti. Rekaman langsung terkirim dan bisa didengarkan lagi. Tekan Rekam ulang untuk menggantinya. Batas lama rekaman tertulis di samping tombol, dan rekaman berhenti sendiri saat batasnya tercapai.',
-            },
-            {
-                title: 'Tidak bisa merekam di halaman',
-                text: 'Di alamat sekolah yang diawali http, browser tidak mengizinkan mikrofon. Di HP, tekan Rekam dengan HP untuk membuka perekam suara HP; di laptop, kirim rekaman lewat Pilih file suara.',
+                text: 'Rekam jawaban Anda dulu dengan aplikasi perekam suara di HP atau laptop. Lalu tekan Upload suara dan pilih file rekamannya. Rekaman langsung terkirim dan bisa didengarkan lagi; tekan Ganti suara untuk mengirim rekaman lain. Batas lama rekaman tertulis di samping tombol, dan rekaman yang lebih panjang ditolak.',
             },
         ],
         tip: 'Pakai earphone atau headset agar suara soal terdengar jelas dan tidak mengganggu teman di sebelah Anda.',
@@ -270,7 +266,7 @@ const teacherTopics: HelpTopic[] = [
         icon: Mic,
         badge: 'Fitur Baru',
         badgeColor: 'bg-rose-50 text-rose-700 border-rose-200',
-        summary: 'Rekam atau unggah audio soal dan pilihan jawaban, batas putar ala TOEFL, tipe soal Jawaban Suara, dan kompresi otomatis.',
+        summary: 'Upload audio soal dan pilihan jawaban, batas putar ala TOEFL, tipe soal Jawaban Suara, dan kompresi otomatis.',
     },
     {
         id: 'preview-exam',
@@ -607,6 +603,11 @@ const selectTopic = (id: string) => {
                                 <div class="rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-800">
                                     <strong>💡 Tips Kolaborasi Guru:</strong> Anda dapat mengundang rekan guru mata pelajaran serumpun untuk bersama-sama mengedit formulir soal melalui menu opsi titik tiga &gt; <em>Kolaborasi Formulir</em>.
                                 </div>
+
+                                <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
+                                    <strong>✏️ Ganti nama ujian:</strong> di Beranda, tekan ⋮ pada kartu ujian › <em>Ganti nama</em>, ketik nama baru, lalu
+                                    <em>Simpan</em>. Tautan ujian tidak berubah, jadi tautan yang sudah dibagikan tetap bisa dibuka.
+                                </div>
                             </div>
                         </section>
 
@@ -663,7 +664,7 @@ const selectTopic = (id: string) => {
                                     <div class="rounded-xl border border-slate-100 p-3.5">
                                         <h4 class="font-bold text-slate-900">📎 Unggah Berkas & 🎙️ Jawaban Suara</h4>
                                         <p class="text-xs text-slate-600 mt-1">
-                                            Siswa mengirim foto, PDF, Word, Excel atau PowerPoint, atau merekam jawabannya dengan suara. Keduanya dinilai guru di tab
+                                            Siswa mengirim foto, PDF, Word, Excel atau PowerPoint, atau meng-upload rekaman suara jawabannya. Keduanya dinilai guru di tab
                                             Jawaban. Lihat topik <em>Soal Audio & Jawaban Suara</em>.
                                         </p>
                                     </div>
@@ -730,10 +731,9 @@ const selectTopic = (id: string) => {
                                     <div class="rounded-xl border border-slate-100 p-3.5">
                                         <h4 class="font-bold text-slate-900">🎵 Audio pada soal</h4>
                                         <p class="mt-1 text-xs text-slate-600">
-                                            Pilih soal, lalu tekan <strong>Tambah audio</strong> (ikon not balok) di bilah alat samping. Rekam langsung dengan
-                                            <strong>Rekam suara</strong>, atau kirim berkas lewat <strong>Pilih file suara</strong> (MP3, M4A, WAV, OGG, WebM atau
-                                            rekaman HP, paling besar 40 MB). Tambahkan keterangan bila perlu, atau tekan <strong>Ganti suara</strong> untuk
-                                            menggantinya.
+                                            Pilih soal, lalu tekan <strong>Tambah audio</strong> (ikon not balok) di bilah alat samping, lalu
+                                            <strong>Upload suara soal</strong> dan pilih filenya (MP3, M4A, WAV, OGG, WebM atau rekaman HP, paling besar 40 MB).
+                                            Tambahkan keterangan bila perlu, atau tekan <strong>Ganti suara</strong> untuk menggantinya.
                                         </p>
                                     </div>
                                     <div class="rounded-xl border border-slate-100 p-3.5">
@@ -747,15 +747,16 @@ const selectTopic = (id: string) => {
                                     <div class="rounded-xl border border-slate-100 p-3.5">
                                         <h4 class="font-bold text-slate-900">🔘 Suara pada pilihan jawaban</h4>
                                         <p class="mt-1 text-xs text-slate-600">
-                                            Pada soal Pilihan Ganda dan Kotak Centang, tekan ikon mikrofon di samping pilihan untuk merekam atau mengunggah
-                                            suaranya. Saat urutan pilihan diacak, suara ikut pindah bersama pilihannya. Menekan tombol putar pada pilihan tidak
+                                            Pada soal Pilihan Ganda dan Kotak Centang, tekan ikon not balok di samping pilihan, lalu <strong>Upload</strong>
+                                            untuk mengirim suaranya. Saat urutan pilihan diacak, suara ikut pindah bersama pilihannya. Menekan tombol putar pada pilihan tidak
                                             memilih jawaban siswa.
                                         </p>
                                     </div>
                                     <div class="rounded-xl border border-slate-100 p-3.5">
                                         <h4 class="font-bold text-slate-900">🎙️ Tipe soal Jawaban Suara</h4>
                                         <p class="mt-1 text-xs text-slate-600">
-                                            Siswa merekam jawabannya, seperti bagian speaking TOEFL. Atur lama rekaman paling lama, dari 30 detik sampai 5 menit
+                                            Siswa merekam jawabannya dengan aplikasi perekam suara di HP, lalu meng-upload filenya lewat tombol
+                                            <strong>Upload suara</strong>, seperti bagian speaking TOEFL. Atur lama rekaman paling lama, dari 30 detik sampai 5 menit
                                             atau tanpa batas. Rekaman yang terlalu panjang ditolak. Nilai jawabannya di tab <strong>Jawaban</strong> ›
                                             <strong>Nilai esai & isian</strong>: rekaman diputar langsung di sana dan dapat diunduh.
                                         </p>
@@ -769,9 +770,9 @@ const selectTopic = (id: string) => {
                                 </div>
 
                                 <div class="rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-800">
-                                    <strong>💡 Merekam butuh https:</strong> browser hanya mengizinkan mikrofon di alamat https atau di komputer server
-                                    sendiri. Di alamat intranet yang diawali http, tombol rekam berganti menjadi <em>Rekam dengan HP</em> (membuka perekam
-                                    suara HP) dan <em>Pilih file suara</em>.
+                                    <strong>💡 Suara selalu lewat upload:</strong> merekam langsung di halaman butuh alamat https, yang tidak dimiliki alamat
+                                    sekolah. Karena itu semua suara dikirim lewat satu tombol <em>Upload suara</em>: rekam dulu dengan aplikasi perekam
+                                    suara di HP atau laptop, lalu upload filenya.
                                 </div>
                             </div>
                         </section>

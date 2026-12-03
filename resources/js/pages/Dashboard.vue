@@ -42,6 +42,7 @@ import {
     LogOut,
     MessageSquare,
     MoreVertical,
+    PencilLine,
     PlusCircle,
     RotateCcw,
     Search,
@@ -54,7 +55,7 @@ import {
     Wallet,
     X,
 } from 'lucide-vue-next';
-import { computed, ref, type Ref } from 'vue';
+import { computed, nextTick, ref, type Ref } from 'vue';
 
 type FolderModalMode = 'create' | 'rename' | 'delete';
 type FormDeleteMode = 'trash' | 'force';
@@ -103,7 +104,6 @@ const viewMode = ref<'grid' | 'list'>('grid');
 const statusFilter = ref<'all' | 'published' | 'draft' | 'trash' | 'pending' | 'completed'>('all');
 const folderFilter = ref<number | ''>('');
 const sortDirection = ref<'desc' | 'asc'>('desc');
-const isAppsOpen = ref(false);
 const isTemplateGalleryOpen = ref(true);
 const activeMenuId = ref<number | null>(null);
 /** The form card whose details (the i in its corner) are open. */
@@ -138,6 +138,12 @@ const folderDeleteConfirmation = ref('');
 const formDeleteMode = ref<FormDeleteMode | null>(null);
 const selectedForm = ref<RecentForm | null>(null);
 const formDeleteConfirmation = ref('');
+/** Ganti nama: the card whose exam is being renamed, from its ⋮ menu. */
+const formToRename = ref<RecentForm | null>(null);
+const formRenameInput = ref('');
+const formRenameError = ref('');
+const isRenamingForm = ref(false);
+const formRenameField = ref<HTMLInputElement | null>(null);
 const normalizedSearchQuery = computed(() => searchQuery.value.trim().toLowerCase());
 const folders = computed(() => props.folders);
 const filteredRecentForms = computed(() => {
@@ -211,9 +217,62 @@ function copyPublicUrl(form: RecentForm): void {
 
 /** A menu item that opened a dialog leaves the focus there, not on the ⋮ the menu came from. */
 function keepDialogFocus(event: Event): void {
-    if (folderModalMode.value || formDeleteMode.value) {
+    if (folderModalMode.value || formDeleteMode.value || formToRename.value) {
         event.preventDefault();
     }
+}
+
+function openRenameFormModal(form: RecentForm): void {
+    activeMenuId.value = null;
+    formToRename.value = form;
+    formRenameInput.value = form.title;
+    formRenameError.value = '';
+    // The name ready to type over, as in a file manager.
+    nextTick(() => {
+        formRenameField.value?.focus();
+        formRenameField.value?.select();
+    });
+}
+
+function closeRenameFormModal(): void {
+    formToRename.value = null;
+    formRenameInput.value = '';
+    formRenameError.value = '';
+}
+
+/** Only the title changes: the link of the exam stays, so links already shared keep working. */
+function submitRenameFormModal(): void {
+    const form = formToRename.value;
+    const title = formRenameInput.value.trim();
+
+    if (!form || !title || isRenamingForm.value) {
+        return;
+    }
+    if (title === form.title) {
+        closeRenameFormModal();
+
+        return;
+    }
+
+    isRenamingForm.value = true;
+    formRenameError.value = '';
+    router.patch(
+        form.renameUrl,
+        { title },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                closeRenameFormModal();
+                showToast('Nama ujian diganti');
+            },
+            onError: (errors) => {
+                formRenameError.value = errors.title ?? 'Nama ujian belum bisa diganti. Coba lagi.';
+            },
+            onFinish: () => {
+                isRenamingForm.value = false;
+            },
+        },
+    );
 }
 
 function duplicateForm(form: RecentForm): void {
@@ -514,7 +573,6 @@ const suggestionForm = useForm({
 });
 
 const isDonationModalOpen = ref(false);
-const donationModalTab = ref<'donate' | 'developer'>('donate');
 
 // Donation flow states
 const donorName = ref('');
@@ -539,12 +597,6 @@ const devStats = ref({
 const isAdminModalOpen = ref(false);
 const adminModalTab = ref<'finance' | 'suggestions'>('finance');
 
-function openAdminModal(): void {
-    adminModalTab.value = 'finance';
-    isAdminModalOpen.value = true;
-    fetchDevStats();
-}
-
 // Developer withdrawal form
 const withdrawalForm = useForm({
     amount: '',
@@ -565,37 +617,11 @@ const passwordForm = useForm({
     password_confirmation: '',
 });
 
-function openProfileModal(): void {
-    profileForm.name = user.value?.name || '';
-    profileForm.email = user.value?.email || '';
-    profileForm.clearErrors();
-    profileModalTab.value = 'profile';
-    isProfileModalOpen.value = true;
-}
-
 function openPasswordModal(): void {
     passwordForm.reset();
     passwordForm.clearErrors();
     profileModalTab.value = 'password';
     isProfileModalOpen.value = true;
-}
-
-function openSuggestionModal(): void {
-    suggestionForm.reset();
-    suggestionForm.clearErrors();
-    isSuggestionModalOpen.value = true;
-}
-
-function openDonationModal(): void {
-    donorName.value = user.value?.name || '';
-    donationAmount.value = 10000;
-    customAmount.value = '';
-    donationMessage.value = '';
-    activeDonation.value = null;
-    donationSuccessDetails.value = null;
-    donationModalTab.value = 'donate';
-    isDonationModalOpen.value = true;
-    fetchDevStats();
 }
 
 function fetchDevStats(): void {
@@ -664,7 +690,7 @@ function submitDonation(): void {
                 showToast('Gagal memproses donasi. Silakan coba lagi.');
             }
         })
-        .catch((err) => {
+        .catch(() => {
             showToast('Terjadi kesalahan. Silakan coba lagi.');
         });
 }
@@ -683,7 +709,7 @@ function confirmDonationPayment(): void {
                 fetchDevStats();
             }
         })
-        .catch((err) => {
+        .catch(() => {
             showToast('Konfirmasi gagal. Silakan coba lagi.');
         });
 }
@@ -731,7 +757,7 @@ function triggerConfetti(): void {
             canvas.width = canvas.parentElement?.clientWidth || window.innerWidth;
             canvas.height = canvas.parentElement?.clientHeight || 600;
 
-            let particles: any[] = [];
+            const particles: any[] = [];
             const colors = ['#f43f5e', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899'];
 
             for (let i = 0; i < 120; i++) {
@@ -1735,6 +1761,10 @@ function closeDonationModal(): void {
                                                     Edit
                                                 </Link>
                                             </DropdownMenuItem>
+                                            <DropdownMenuItem :class="menuItemClass" data-testid="form-rename" @select="openRenameFormModal(form)">
+                                                <PencilLine class="h-4 w-4" />
+                                                Ganti nama
+                                            </DropdownMenuItem>
                                             <DropdownMenuItem :as-child="true" :class="menuItemClass">
                                                 <a :href="form.publicUrl" target="_blank" rel="noopener noreferrer">
                                                     <ExternalLink class="h-4 w-4" />
@@ -1881,6 +1911,55 @@ function closeDonationModal(): void {
                             ]"
                         >
                             {{ folderModalMode === 'delete' ? 'Hapus folder' : folderModalMode === 'rename' ? 'Simpan' : 'Buat' }}
+                        </button>
+                    </div>
+                </form>
+            </section>
+        </div>
+
+        <div v-if="formToRename" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4" data-testid="form-rename-modal">
+            <section class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl" role="dialog" aria-labelledby="form-rename-title">
+                <div class="mb-4 flex items-start justify-between gap-4">
+                    <div>
+                        <h2 id="form-rename-title" class="text-lg font-semibold text-slate-900">Ganti nama ujian</h2>
+                        <p class="mt-1 text-sm text-slate-500">Tautan ujian tidak berubah, jadi tautan yang sudah dibagikan tetap bisa dibuka.</p>
+                    </div>
+                    <button type="button" aria-label="Tutup" class="rounded-full p-1 text-slate-500 hover:bg-slate-100" @click="closeRenameFormModal">
+                        <X class="h-5 w-5" />
+                    </button>
+                </div>
+
+                <form class="space-y-4" @submit.prevent="submitRenameFormModal">
+                    <label class="block">
+                        <span class="text-sm font-semibold text-slate-700">Nama ujian</span>
+                        <input
+                            ref="formRenameField"
+                            v-model="formRenameInput"
+                            type="text"
+                            maxlength="255"
+                            class="mt-2 h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                            placeholder="Mis. Ulangan Harian Bab 1"
+                            data-testid="form-rename-input"
+                            @keydown.esc="closeRenameFormModal"
+                        />
+                    </label>
+                    <p v-if="formRenameError" class="text-sm font-semibold text-red-600" role="alert">{{ formRenameError }}</p>
+
+                    <div class="flex justify-end gap-2">
+                        <button
+                            type="button"
+                            class="rounded-full px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100"
+                            @click="closeRenameFormModal"
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            :disabled="!formRenameInput.trim() || isRenamingForm"
+                            class="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                            data-testid="form-rename-save"
+                        >
+                            {{ isRenamingForm ? 'Menyimpan...' : 'Simpan' }}
                         </button>
                     </div>
                 </form>

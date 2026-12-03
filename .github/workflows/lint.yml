@@ -1,14 +1,9 @@
 name: linter
 
+# CI berjalan di server sekolah (php artisan ci:run, ci:hooks, deploy): GitHub Actions berbayar.
+# Workflow ini hanya jalan bila dipicu manual dari tab Actions.
 on:
-  push:
-    branches:
-      - develop
-      - main
-  pull_request:
-    branches:
-      - develop
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: write

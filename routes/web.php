@@ -100,6 +100,7 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
         Route::get('forms/{quizForm:slug}/edit', [QuizFormController::class, 'edit'])->name('forms.edit');
         Route::post('forms/{quizForm}/duplicate', [QuizFormController::class, 'duplicate'])->name('forms.duplicate');
         Route::patch('forms/{quizForm}/folder', [QuizFormController::class, 'moveToFolder'])->name('forms.folder');
+        Route::patch('forms/{quizForm}/title', [QuizFormController::class, 'rename'])->name('forms.rename');
         Route::patch('forms/{quizForm}', [QuizFormController::class, 'update'])->name('forms.update');
         Route::delete('forms/{quizForm}', [QuizFormController::class, 'destroy'])->name('forms.destroy');
         Route::patch('forms/{quizForm}/restore', [QuizFormController::class, 'restore'])->withTrashed()->name('forms.restore');

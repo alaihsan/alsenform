@@ -1,6 +1,7 @@
 /**
- * Sound in questions, choices and spoken answers: recording in the browser, and one sound at a
- * time on a page. The server compresses what is sent (App\Services\AudioCompressor).
+ * Sound in questions, choices and spoken answers: uploaded as files (recorded before with the
+ * voice recorder of a phone or laptop), and one sound at a time on a page. The server compresses
+ * what is sent (App\Services\AudioCompressor).
  */
 
 /** The sound of a choice, or of a question (as a media item of type "audio"). */
@@ -13,55 +14,6 @@ export type AudioClip = {
 
 /** Sound files the server takes (App\Services\AudioCompressor::EXTENSIONS). */
 export const AUDIO_ACCEPT = 'audio/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.opus,.webm,.weba,.flac,.amr,.3gp,.3gpp';
-
-/** Recording formats, best first: Opus is small and clear; Safari records MP4 (AAC). */
-const RECORDER_TYPES = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg'];
-
-/** Bits per second of a recording: plenty for a voice, and the upload stays small. */
-export const RECORDER_BITS_PER_SECOND = 48000;
-
-/**
- * Whether this page may record from the microphone. Browsers allow it on https and on localhost
- * only: on the school's http address teachers and students pick or record a file instead.
- */
-export const canRecordAudio = (): boolean =>
-    typeof window !== 'undefined' &&
-    window.isSecureContext === true &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.mediaDevices?.getUserMedia === 'function' &&
-    typeof window.MediaRecorder === 'function';
-
-/** The best recording format the browser has, or '' to let it choose. */
-export const recorderMimeType = (): string => {
-    if (typeof window === 'undefined' || typeof window.MediaRecorder?.isTypeSupported !== 'function') {
-        return '';
-    }
-
-    return RECORDER_TYPES.find((type) => MediaRecorder.isTypeSupported(type)) ?? '';
-};
-
-/** A file name for a recording of the given type. */
-export const recordingFileName = (mimeType: string): string => {
-    const extension = mimeType.includes('mp4') ? 'm4a' : mimeType.includes('ogg') ? 'ogg' : 'webm';
-
-    return `rekaman-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${extension}`;
-};
-
-/** What went wrong when the microphone could not be opened, in the words of the page. */
-export const microphoneErrorMessage = (error: unknown): string => {
-    const name = (error as { name?: string } | null)?.name ?? '';
-    if (name === 'NotAllowedError' || name === 'SecurityError') {
-        return 'Izin mikrofon ditolak. Izinkan mikrofon untuk halaman ini di pengaturan browser, atau pilih file suara.';
-    }
-    if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-        return 'Mikrofon tidak ditemukan. Pasang mikrofon atau pilih file suara.';
-    }
-    if (name === 'NotReadableError') {
-        return 'Mikrofon sedang dipakai aplikasi lain. Tutup aplikasi itu, lalu coba lagi.';
-    }
-
-    return 'Mikrofon tidak bisa dibuka. Coba lagi, atau pilih file suara.';
-};
 
 /** 75 → "1:15". */
 export const formatAudioTime = (seconds: number | null | undefined): string => {

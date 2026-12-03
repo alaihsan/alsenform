@@ -42,6 +42,8 @@ beforeEach(function () {
         'maintenance.backup.path' => $this->directory,
         'maintenance.backup.pg_dump' => $fakePgDump,
         'maintenance.backup.keep' => 3,
+        // The PostgreSQL copy is tested, whatever database the tests themselves run on.
+        'maintenance.backup.connection' => 'pgsql',
         'database.connections.pgsql.password' => 'rahasia-db',
     ]);
 });

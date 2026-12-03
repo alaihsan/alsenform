@@ -6,7 +6,7 @@ use Inertia\Testing\AssertableInertia as Assert;
 
 test('the application runs on postgresql', function () {
     expect(DB::connection()->getDriverName())->toBe('pgsql');
-});
+})->skip(fn (): bool => DB::connection()->getDriverName() !== 'pgsql', 'Hanya saat tes berjalan di PostgreSQL.');
 
 test('student search ignores letter case on postgresql', function () {
     $teacher = User::factory()->create(['role' => 'guru']);

@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 test('exam:optimize command runs successfully', function () {
@@ -13,7 +14,12 @@ test('exam:optimize command runs successfully', function () {
         $this->artisan('exam:optimize')
             ->assertSuccessful()
             ->expectsOutputToContain('OPTIMASI FALCON FORMS UNTUK UJIAN SERENTAK')
-            ->expectsOutputToContain('PostgreSQL max_connections');
+            // What it says of the database depends on the one the tests run on.
+            ->expectsOutputToContain(match (DB::connection()->getDriverName()) {
+                'pgsql' => 'PostgreSQL max_connections',
+                'mysql', 'mariadb' => 'MySQL max_connections',
+                default => 'tidak disarankan untuk ujian serentak',
+            });
     } finally {
         // The command writes real framework caches. Never leave the testing
         // configuration (in-memory database, array sessions) cached on disk,

@@ -64,6 +64,7 @@ class DashboardController extends Controller
                     'publicUrl' => route('forms.public', ['quizForm' => $quizForm->slug]),
                     'duplicateUrl' => '',
                     'moveFolderUrl' => '',
+                    'renameUrl' => '',
                     'deleteUrl' => '',
                     'restoreUrl' => '',
                     'forceDeleteUrl' => '',

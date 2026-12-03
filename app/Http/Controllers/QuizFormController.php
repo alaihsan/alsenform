@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Actions\DuplicateQuizForm;
 use App\Actions\SubmitExpiredAttempts;
 use App\Http\Requests\MoveQuizFormToFolderRequest;
+use App\Http\Requests\RenameQuizFormRequest;
 use App\Http\Requests\UpdateQuizFormRequest;
 use App\Http\Requests\UploadQuizFormAudioRequest;
 use App\Http\Requests\UploadQuizFormMediaRequest;
@@ -239,6 +240,16 @@ class QuizFormController extends Controller
         ]);
 
         return to_route('dashboard');
+    }
+
+    /**
+     * Ganti nama on Beranda: the title only. The link (slug) stays, so links already shared keep working.
+     */
+    public function rename(RenameQuizFormRequest $request, QuizForm $quizForm): RedirectResponse
+    {
+        $quizForm->update(['title' => $request->validated('title')]);
+
+        return back();
     }
 
     public function destroy(QuizForm $quizForm): RedirectResponse

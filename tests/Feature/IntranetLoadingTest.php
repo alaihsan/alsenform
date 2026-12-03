@@ -2,6 +2,7 @@
 
 use App\Console\Commands\OptimizeExamCommand;
 use App\Models\User;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
 
 test('the error page does not wait for web fonts either', function () {
@@ -24,7 +25,13 @@ test('exam:optimize makes the password check at login light enough for a whole c
             ->not->toContain('BCRYPT_ROUNDS=12');
     } finally {
         $original === null ? @unlink($envPath) : file_put_contents($envPath, $original);
+        // exam:optimize caches the configuration and routes: never leave the testing ones behind,
+        // they would boot the server (or the tests after this one) with them.
+        Artisan::call('optimize:clear');
     }
+
+    expect(file_exists(base_path('bootstrap/cache/config.php')))->toBeFalse()
+        ->and(file_exists(base_path('bootstrap/cache/routes-v7.php')))->toBeFalse();
 });
 
 test('a password stored with the heavier setting is made lighter at the next login', function () {

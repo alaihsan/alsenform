@@ -87,6 +87,8 @@ test('the exam start confirmation scrolls inside a wider box that keeps a space 
         ->and($modal)->toContain('flex max-h-full w-full max-w-3xl flex-col overflow-hidden')
         ->and($quiz)->toContain('<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="exam-start-body">')
         ->and($body)->toContain('Aturan Mengerjakan', 'id="exam-token"')
-        // The buttons and the error of starting stay in view under the content that scrolls.
-        ->and($actions)->toContain('startExamError', 'Kerjakan Sekarang', 'Kembali');
+        // The buttons and the error of starting stay in view under the content that scrolls. The
+        // start button says Kerjakan Sekarang, or Mulai Wawancara for an interview.
+        ->and($actions)->toContain('startExamError', 'startButtonLabel', 'Kembali')
+        ->and($quiz)->toContain("isInterview.value ? 'Mulai Wawancara' : 'Kerjakan Sekarang'");
 });

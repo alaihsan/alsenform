@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import {
     Users,
@@ -7,23 +7,18 @@ import {
     UploadCloud,
     Download,
     Search,
-    Filter,
     Key,
     Pencil,
     Trash2,
-    CheckCircle2,
     AlertCircle,
     X,
     FileSpreadsheet,
     ClipboardPaste,
     Check,
-    Copy,
     School,
     Sparkles,
-    ShieldAlert,
     RefreshCw,
     Loader2,
-    FileText,
     Eye,
     EyeOff,
     Shuffle,
@@ -31,7 +26,6 @@ import {
 import { useFlashMessages } from '@/composables/useFlashMessages';
 import { useToast } from '@/composables/useToast';
 import SettingsLayout from '@/layouts/settings/Layout.vue';
-import { copyText } from '@/lib/clipboard';
 import axios from 'axios';
 
 interface Student {
@@ -75,8 +69,6 @@ interface Props {
 }
 
 const props = defineProps<Props>();
-const page = usePage();
-const user = computed(() => (page.props.auth as any)?.user);
 
 const { toastMessage, toastType, showToast } = useToast(3000);
 useFlashMessages(showToast);
@@ -111,21 +103,6 @@ function clearFilters(): void {
     searchInput.value = '';
     selectedClass.value = '';
     applyFilters();
-}
-
-// Copy to clipboard helper
-const copiedNis = ref<string | null>(null);
-async function copyPassword(password: string, nis: string): Promise<void> {
-    if (!(await copyText(password))) {
-        showToast('Browser tidak mengizinkan copy otomatis');
-
-        return;
-    }
-    copiedNis.value = nis;
-    showToast(`Password ${password} berhasil disalin!`);
-    setTimeout(() => {
-        if (copiedNis.value === nis) copiedNis.value = null;
-    }, 2000);
 }
 
 // --- MODAL: Add / Edit Student ---

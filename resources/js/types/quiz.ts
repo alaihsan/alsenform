@@ -318,6 +318,8 @@ export type RecentForm = {
     publicUrl: string;
     duplicateUrl: string;
     moveFolderUrl: string;
+    /** Ganti nama: the title only (empty for students). */
+    renameUrl: string;
     deleteUrl: string;
     restoreUrl: string;
     forceDeleteUrl: string;

@@ -8,6 +8,8 @@ use App\Models\ServerError;
 use App\Support\AssetBuild;
 use App\Support\DisplayTime;
 use App\Support\PendingMigrations;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Throwable;
@@ -29,6 +31,9 @@ class ServerHealth
         protected AssetBuild $assetBuild,
         protected PendingMigrations $pendingMigrations,
         protected OnlineAddress $onlineAddress,
+        protected LocalCi $ci,
+        protected LocalDeploy $deploy,
+        protected LocalCiWatch $watch,
     ) {}
 
     /**
@@ -47,6 +52,7 @@ class ServerHealth
             $this->disk(),
             $this->migrations(),
             $this->build(),
+            $this->cicd(),
             $this->environment(),
             $this->logs(),
         ]));
@@ -336,6 +342,55 @@ class ServerHealth
             $isMissing ? 'bad' : ($isOutdated ? 'warn' : 'good'),
             $isMissing || $isOutdated ? 'Jalankan npm run build, lalu jalankan ulang server.' : null,
         );
+    }
+
+    /**
+     * The local CI/CD: whether the code of this folder passed php artisan ci:run, and the last
+     * php artisan deploy. A failure is a warning: the server keeps running what it runs.
+     *
+     * @return array{key: string, label: string, value: string, detail: string|null, tone: 'good'|'warn'|'bad', hint: string|null}
+     */
+    protected function cicd(): array
+    {
+        $latest = $this->ci->latest();
+        $deploy = $this->deploy->latest();
+        $watching = $this->watch->state();
+        $automatic = $this->watch->isInstalled()
+            ? 'otomatis menyala'.(isset($watching['message']) ? ': '.$watching['message'] : '')
+            : 'otomatis mati (php artisan ci:auto)';
+
+        if ($latest === null && $deploy === null) {
+            return $this->check('cicd', 'CI/CD lokal', 'Belum pernah dijalankan', $automatic, 'warn', 'Di terminal server: php artisan ci:run untuk mengetes kode, lalu php artisan deploy untuk memasangnya.');
+        }
+
+        // git reads the folder: done once in a while, not on every refresh of this page.
+        $tree = rescue(fn (): ?string => Cache::remember('cicd:working-tree', 30, fn (): string => $this->ci->workingCopy()['tree']), null, report: false);
+        $passed = $tree !== null ? $this->ci->passedRun($tree) : null;
+
+        [$value, $tone, $hint] = match (true) {
+            $passed !== null => ['Kode sekarang lolos', 'good', null],
+            $this->ci->isRunning() => ['Sedang mengetes', 'warn', null],
+            $latest !== null && $latest['tree'] === $tree && $latest['status'] === 'failed' => ['Gagal', 'warn', 'Lihat php artisan ci:status, perbaiki, lalu php artisan ci:run.'],
+            default => ['Ada perubahan belum dites', 'warn', 'Jalankan php artisan ci:run, lalu php artisan deploy.'],
+        };
+
+        $details = array_filter([
+            $latest !== null ? 'CI terakhir '.$this->outcome($latest['status']).' '.DisplayTime::format(Carbon::parse($latest['started_at']), 'j M H:i') : null,
+            $deploy !== null ? 'deploy '.(($deploy['trigger'] ?? 'manual') === 'auto' ? 'otomatis ' : '').$this->outcome($deploy['status']).' '.DisplayTime::format(Carbon::parse($deploy['started_at']), 'j M H:i') : null,
+            $automatic,
+        ]);
+
+        return $this->check('cicd', 'CI/CD lokal', $value, $details === [] ? null : implode(' · ', $details), $tone, $hint);
+    }
+
+    protected function outcome(string $status): string
+    {
+        return match ($status) {
+            'passed' => 'lolos',
+            'failed' => 'gagal',
+            'running' => 'berjalan',
+            default => 'terputus',
+        };
     }
 
     /**

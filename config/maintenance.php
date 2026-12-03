@@ -27,6 +27,8 @@ return [
         // Herd and Postgres.app put these outside the PATH: set the full path when needed.
         'pg_dump' => env('BACKUP_PG_DUMP', 'pg_dump'),
         'mysqldump' => env('BACKUP_MYSQLDUMP', 'mysqldump'),
+        // The database connection copied: the default one unless set.
+        'connection' => env('BACKUP_CONNECTION'),
     ],
 
     /*

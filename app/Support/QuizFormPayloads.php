@@ -163,6 +163,7 @@ class QuizFormPayloads
             'publicUrl' => route('forms.public', ['quizForm' => $quizForm->slug]),
             'duplicateUrl' => route('forms.duplicate', $quizForm),
             'moveFolderUrl' => route('forms.folder', $quizForm),
+            'renameUrl' => route('forms.rename', $quizForm),
             'deleteUrl' => route('forms.destroy', $quizForm),
             'restoreUrl' => route('forms.restore', $quizForm),
             'forceDeleteUrl' => route('forms.force-delete', $quizForm),

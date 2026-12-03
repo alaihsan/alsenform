@@ -29,7 +29,7 @@ class DatabaseBackup
      */
     public function run(): array
     {
-        $connection = config('database.default');
+        $connection = $this->connection();
         $settings = (array) config("database.connections.{$connection}");
         $driver = (string) ($settings['driver'] ?? '');
         $directory = $this->directory();
@@ -123,7 +123,7 @@ class DatabaseBackup
      */
     public function restoreHint(string $path): string
     {
-        $connection = config('database.default');
+        $connection = $this->connection();
         $database = (string) config("database.connections.{$connection}.database");
 
         return match ((string) config("database.connections.{$connection}.driver")) {
@@ -137,6 +137,14 @@ class DatabaseBackup
      * @param  list<string>  $command
      * @param  array<string, string>  $environment
      */
+    /**
+     * The database connection copied: maintenance.backup.connection, else the default one.
+     */
+    protected function connection(): string
+    {
+        return (string) (config('maintenance.backup.connection') ?: config('database.default'));
+    }
+
     protected function dump(array $command, array $environment, string $tool): void
     {
         $process = new Process($command, base_path(), $environment, null, 600);
@@ -151,7 +159,8 @@ class DatabaseBackup
             $error = trim($process->getErrorOutput()) ?: trim($process->getOutput());
 
             throw new RuntimeException(match (true) {
-                $process->getExitCode() === 127 || str_contains($error, 'not found') => "{$tool} tidak ditemukan. Pasang {$tool}, atau isi path lengkapnya di .env (".($tool === 'pg_dump' ? 'BACKUP_PG_DUMP, misalnya /Applications/Postgres.app/Contents/Versions/latest/bin/pg_dump' : 'BACKUP_MYSQLDUMP').').',
+                // 127 "not found" on Linux; macOS says "No such file or directory" for a full path that is not there.
+                $process->getExitCode() === 127 || str_contains($error, 'not found') || str_contains($error, 'No such file or directory') => "{$tool} tidak ditemukan. Pasang {$tool}, atau isi path lengkapnya di .env (".($tool === 'pg_dump' ? 'BACKUP_PG_DUMP, misalnya /Applications/Postgres.app/Contents/Versions/latest/bin/pg_dump' : 'BACKUP_MYSQLDUMP').').',
                 str_contains($error, 'version mismatch') => "{$tool} lebih lama daripada server database: pakai {$tool} dari versi PostgreSQL yang sama (BACKUP_PG_DUMP di .env). {$error}",
                 default => "{$tool} gagal: ".mb_strimwidth($error, 0, 500, '…'),
             });
