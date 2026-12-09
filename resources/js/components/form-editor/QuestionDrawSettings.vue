@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Shuffle } from 'lucide-vue-next';
 import { computed } from 'vue';
 
 export type QuestionDraw = {
@@ -73,13 +72,11 @@ const warnings = computed(() => {
 </script>
 
 <template>
-    <div class="space-y-4 sm:pl-11">
+    <div class="space-y-4">
         <div class="flex items-center justify-between gap-4 sm:gap-8">
             <div>
-                <span class="flex items-center gap-2 text-base font-normal text-slate-950 sm:text-xl"
-                    ><Shuffle class="h-5 w-5 text-indigo-500" /> Soal acak per siswa</span
-                >
-                <span class="mt-1 block text-sm text-slate-500">
+                <span class="block text-base text-slate-950">Soal acak per siswa</span>
+                <span class="mt-0.5 block text-sm text-slate-500">
                     Tiap siswa mendapat sebagian soal yang diambil acak dari ujian ini, sehingga soal teman sebelahnya berbeda.
                 </span>
             </div>
@@ -93,7 +90,7 @@ const warnings = computed(() => {
             >
                 <span
                     :class="[
-                        'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
+                        'absolute top-1/2 h-7 w-7 -translate-y-1/2 rounded-full bg-white shadow-md transition',
                         draw.enabled ? 'left-5' : '-left-1',
                     ]"
                 ></span>

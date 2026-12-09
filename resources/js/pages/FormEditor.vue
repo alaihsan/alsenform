@@ -20,6 +20,8 @@ import QuestionLabelsEditor, { type LabelSuggestions, type QuestionLabels } from
 import RichTextInput from '@/components/form-editor/RichTextInput.vue';
 import SectionTargetSelect from '@/components/form-editor/SectionTargetSelect.vue';
 import SelectionFormatToolbar from '@/components/form-editor/SelectionFormatToolbar.vue';
+import SettingsSection from '@/components/form-editor/SettingsSection.vue';
+import SettingSwitch from '@/components/form-editor/SettingSwitch.vue';
 import DeliveryQualityCard from '@/components/form-editor/DeliveryQualityCard.vue';
 import ExtendTimeCard from '@/components/form-editor/ExtendTimeCard.vue';
 import UnlockRequestsPanel, { type UnlockPanelEntry } from '@/components/form-editor/UnlockRequestsPanel.vue';
@@ -71,6 +73,7 @@ import {
     Check,
     ChevronDown,
     Circle,
+    ClipboardCheck,
     Download,
     ExternalLink,
     Eye,
@@ -80,6 +83,7 @@ import {
     History,
     Image,
     Key,
+    LayoutList,
     Link2,
     ListFilter,
     Maximize2,
@@ -94,14 +98,17 @@ import {
     Puzzle,
     Redo2,
     School,
+    SlidersHorizontal,
     Sparkles,
     Star,
+    Timer,
     ToggleRight,
     Trash2,
     Type,
     Undo2,
     UploadCloud,
     UserPlus,
+    Users,
     Video,
     X,
     ZoomIn,
@@ -129,6 +136,9 @@ const props = defineProps<{
 
 const preset = templatePresets[props.template] ?? templatePresets.blank;
 let nextQuestionId = Math.max(...(props.quizForm?.questions?.map((question: Question) => Number(question.id)) ?? [1])) + 1;
+
+/** Who the exam is for: every student (Umum), the students of some cohorts, or not chosen yet. */
+type Audience = 'public' | 'cohorts' | null;
 
 const form = reactive({
     title: props.quizForm?.title ?? preset.title,
@@ -180,6 +190,15 @@ const form = reactive({
         ]),
     ] as Question[],
     settings: {
+        // Who the exam is for. Exams saved before this choice existed go by their cohorts, and a
+        // published one without cohorts was open to everyone; a draft without cohorts is unchosen.
+        audience: (props.quizForm?.settings && 'audience' in props.quizForm.settings
+            ? (props.quizForm.settings.audience ?? null)
+            : (props.quizForm?.cohortIds?.length ?? 0) > 0
+              ? 'cohorts'
+              : props.quizForm?.isPublished
+                ? 'public'
+                : null) as Audience,
         collectEmail: props.quizForm?.settings?.collectEmail ?? false,
         showProgress: props.quizForm?.settings?.showProgress ?? true,
         shuffleQuestions: props.quizForm?.settings?.shuffleQuestions ?? false,
@@ -236,8 +255,44 @@ const activeTab = ref<'questions' | 'responses' | 'settings' | 'keamanan'>('ques
 const TAB_LABELS: Record<string, string> = { questions: 'Soal', responses: 'Jawaban', settings: 'Pengaturan', keamanan: 'Keamanan' };
 const activeQuestionId = ref(1);
 const selectedCohortIds = ref<number[]>([...(props.quizForm?.cohortIds ?? [])]);
-const isCohortRestricted = ref(selectedCohortIds.value.length > 0);
-const isCohortSettingsOpen = ref(true);
+const isCohortRestricted = computed(() => form.settings.audience === 'cohorts');
+/** A remedial or enrichment exam kept for its chosen students: they are its participants. */
+const participantCount = computed(() => props.quizForm?.followUp?.participants?.length ?? 0);
+/** The audience still has to be chosen before the exam can be published. */
+const isAudienceUnchosen = computed(() => form.settings.audience === null && participantCount.value === 0);
+const selectedCohortNames = computed(() =>
+    (props.quizForm?.availableCohorts ?? []).filter((cohort) => selectedCohortIds.value.includes(cohort.id)).map((cohort) => cohort.name),
+);
+/** One line saying who the exam is for, as shown in the editor and when publishing. */
+const audienceSummary = computed(() => {
+    if (participantCount.value > 0) {
+        return `Khusus ${participantCount.value} siswa terpilih`;
+    }
+    if (form.settings.audience === 'public') {
+        return form.settings.listedForStudents ? 'Umum: semua siswa' : 'Umum: hanya lewat tautan';
+    }
+    if (form.settings.audience === 'cohorts') {
+        return selectedCohortNames.value.length > 0 ? `Kelompok: ${selectedCohortNames.value.join(', ')}` : 'Kelompok: belum ada yang dipilih';
+    }
+
+    return 'Belum dipilih';
+});
+/** Kelompok chosen with no cohort ticked: the exam would be open to every student. */
+const hasNoCohortChosen = computed(() => isCohortRestricted.value && selectedCohortIds.value.length === 0 && participantCount.value === 0);
+/** The reminder shown above every tab while who the exam is for still needs the teacher. */
+const audienceReminder = computed(() => {
+    if (isAudienceUnchosen.value) {
+        return isPublished.value
+            ? 'Peserta ujian ini belum dipilih. Pilih Umum (semua siswa) atau Kelompok tertentu.'
+            : 'Peserta ujian belum dipilih. Sebelum diterbitkan, pilih Umum (semua siswa) atau Kelompok tertentu.';
+    }
+    if (hasNoCohortChosen.value) {
+        return isPublished.value
+            ? 'Peserta: Kelompok tertentu, tetapi belum ada kelompok yang dicentang. Saat ini ujian terbuka untuk semua siswa.'
+            : 'Peserta: Kelompok tertentu, tetapi belum ada kelompok yang dicentang. Pilih minimal satu kelompok sebelum diterbitkan.';
+    }
+    return '';
+});
 
 const toggleCohort = (id: number) => {
     if (selectedCohortIds.value.includes(id)) {
@@ -248,12 +303,12 @@ const toggleCohort = (id: number) => {
     markChanged('Kelompok diperbarui');
 };
 
-const setCohortRestriction = (restricted: boolean) => {
-    isCohortRestricted.value = restricted;
-    if (!restricted) {
+const setAudience = (audience: Exclude<Audience, null>) => {
+    form.settings.audience = audience;
+    if (audience !== 'cohorts') {
         selectedCohortIds.value = [];
     }
-    markChanged('Batasan kelompok diperbarui');
+    markChanged(audience === 'cohorts' ? 'Peserta: kelompok tertentu' : 'Peserta: umum');
 };
 const showPreview = ref(false);
 const showPublish = ref(false);
@@ -400,9 +455,12 @@ const slugWarning = ref('');
 const isSaving = ref(false);
 const isPublished = ref(props.quizForm?.isPublished ?? false);
 const showStatusMenu = ref(false);
-const isResponsesSettingsOpen = ref(true);
-const isPresentationSettingsOpen = ref(true);
-const isQuestionDefaultsOpen = ref(true);
+/* Pengaturan: every section starts closed, its header saying what is set inside. */
+const isAudienceSettingsOpen = ref(false);
+const isGradingSettingsOpen = ref(false);
+const isAttemptSettingsOpen = ref(false);
+const isQuestionDisplaySettingsOpen = ref(false);
+const isAdvancedSettingsOpen = ref(false);
 
 const unlockRequests = ref<UnlockPanelEntry[]>([]);
 const lockedStudentCount = computed(() => unlockRequests.value.filter((entry) => entry.state === 'locked').length);
@@ -685,6 +743,77 @@ const toggleSetting = (key: keyof typeof form.settings) => {
     markSettingsChanged();
 };
 
+/*
+ * Jenis formulir: one choice for what used to be three nested switches (ujian dinilai, angket
+ * berskor, mode pewawancara). A form without grades keeps the choice scores it had, as before.
+ */
+type QuizKind = 'graded' | 'scored' | 'interview' | 'plain';
+const QUIZ_KINDS: { value: QuizKind; label: string; hint: string }[] = [
+    { value: 'graded', label: 'Ujian dinilai', hint: 'Soal diberi poin dan kunci jawaban. Pilihan ganda dinilai otomatis; esai dan berkas dinilai guru.' },
+    { value: 'scored', label: 'Angket berskor', hint: 'Tiap pilihan punya skor sendiri (misalnya A = 3, B = 2, C = 1) dan hasilnya dijumlahkan, tanpa benar-salah.' },
+    {
+        value: 'interview',
+        label: 'Angket wawancara',
+        hint: 'Angket berskor yang diisi penguji untuk setiap calon secara bergantian; tiap isian tercatat atas nama calonnya.',
+    },
+    { value: 'plain', label: 'Formulir tanpa nilai', hint: 'Hanya mengumpulkan jawaban, seperti survei atau pendaftaran.' },
+];
+const quizKind = computed<QuizKind>(() => {
+    if (!form.settings.isQuiz) {
+        return 'plain';
+    }
+    if (!form.settings.optionScoring) {
+        return 'graded';
+    }
+    return form.settings.interviewMode ? 'interview' : 'scored';
+});
+const setQuizKind = (kind: QuizKind) => {
+    form.settings.isQuiz = kind !== 'plain';
+    if (kind !== 'plain') {
+        form.settings.optionScoring = kind === 'scored' || kind === 'interview';
+        form.settings.interviewMode = kind === 'interview';
+    }
+    markSettingsChanged();
+};
+
+/* What each closed section of Pengaturan says about its settings. */
+const gradingSummary = computed(() => {
+    const kind = QUIZ_KINDS.find((option) => option.value === quizKind.value)?.label ?? '';
+    if (quizKind.value === 'plain') {
+        return kind;
+    }
+    return `${kind} · ${form.settings.showResultsSummary ? (form.settings.resultsDetail === 'full' ? 'nilai & pembahasan tampil' : 'nilai tampil ke siswa') : 'hasil tidak ditampilkan'}`;
+});
+const attemptSummary = computed(() =>
+    [
+        form.settings.timeLimit > 0 ? `${form.settings.timeLimit} menit` : 'Tanpa batas waktu',
+        form.settings.maxAttempts > 0 ? `${form.settings.maxAttempts}× mengerjakan` : 'Boleh mengulang',
+        form.settings.schedule.opensAt || form.settings.schedule.closesAt ? 'terjadwal' : null,
+        form.settings.lockOnBlur ? 'kunci pindah tab aktif' : null,
+    ]
+        .filter(Boolean)
+        .join(' · '),
+);
+const questionDisplaySummary = computed(() =>
+    [
+        form.settings.questionsPerPage === 'all' ? 'Semua soal di 1 halaman' : `${form.settings.questionsPerPage} soal per halaman`,
+        form.settings.shuffleQuestions ? 'soal diacak' : null,
+        form.settings.shuffleOptions ? 'pilihan diacak' : null,
+        form.settings.questionDraw.enabled ? 'soal diundi' : null,
+    ]
+        .filter(Boolean)
+        .join(' · '),
+);
+const advancedSummary = computed(() =>
+    [
+        `Poin bawaan ${form.settings.defaultQuestionPoints}`,
+        `berkas maks. ${form.settings.maxUploadSize} MB`,
+        form.settings.disableRespondentAutosave ? 'simpan otomatis siswa mati' : null,
+    ]
+        .filter(Boolean)
+        .join(' · '),
+);
+
 const questionTypeIcon = (type: QuestionType) => questionTypes.find((questionType) => questionType.value === type)?.icon ?? Circle;
 
 const activeQuestion = computed(() => form.questions.find((question: Question) => question.id === activeQuestionId.value) ?? form.questions[0]);
@@ -907,6 +1036,17 @@ const saveDraft = (publishAfterSave = false, onComplete?: () => void, onSaved?: 
                 if (errors.conflict) {
                     saveConflict.value = errors.conflict;
                     markChanged('Perubahan belum disimpan');
+                    onComplete?.();
+                    return;
+                }
+                // Not published: who the exam is for is not chosen. Ask, and keep the edits as a draft.
+                const audienceError = errors['settings.audience'] ?? errors.cohort_ids;
+                if (audienceError) {
+                    isPublished.value = false;
+                    requestPublish();
+                    publishAudienceError.value = audienceError;
+                    markChanged('Belum diterbitkan: pilih peserta dulu');
+                    queuedSave = { publishAfterSave: false, onComplete: [], onSaved: [], ...(queuedSave ?? {}) };
                     onComplete?.();
                     return;
                 }
@@ -2152,7 +2292,24 @@ const setStatus = (status: boolean) => {
     writeLocalDraft();
     // Save to server immediately
     saveDraft(false);
-    triggerToast(status ? 'Formulir diterbitkan' : 'Formulir dijadikan draf');
+    if (status) {
+        triggerToast(`Ujian diterbitkan · Peserta: ${audienceSummary.value}`);
+    } else {
+        // A draft cannot be opened by anyone; say who it will be for once published again.
+        triggerToast(
+            isAudienceUnchosen.value
+                ? 'Dijadikan draf · Peserta belum dipilih: pilih Umum atau Kelompok sebelum diterbitkan'
+                : `Dijadikan draf · Siswa tidak bisa membukanya. Peserta saat terbit: ${audienceSummary.value}`,
+        );
+    }
+};
+
+/** Open the Pengaturan tab at the Peserta section, to choose who the exam is for. */
+const openAudienceSettings = () => {
+    showStatusMenu.value = false;
+    activeTab.value = 'settings';
+    isAudienceSettingsOpen.value = true;
+    nextTick(() => document.getElementById('settings-audience')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
 };
 
 /*
@@ -2180,26 +2337,63 @@ const identityChecklist = computed<IdentityChoice>({
     set: applyIdentityChoice,
 });
 
-const showPublishIdentity = ref(false);
+/*
+ * Publishing always shows who the exam is for, and asks when that is not chosen yet: everyone
+ * (Umum, with the data guests fill in) or the students of some cohorts (they sign in with their
+ * accounts). A remedial or enrichment exam kept for its chosen students only says so.
+ */
+const showPublishAudience = ref(false);
+const publishAudience = ref<Audience>(null);
+const publishCohortIds = ref<number[]>([]);
+const publishListed = ref(true);
 const publishIdentityChoice = ref<IdentityChoice>({ name: true, class: false, email: false });
+const publishAudienceError = ref('');
 
 const requestPublish = () => {
     showStatusMenu.value = false;
-    // Accounts of the chosen cohorts identify themselves: nothing to ask.
-    if (isCohortRestricted.value) {
-        setStatus(true);
-        return;
-    }
+    publishAudience.value = form.settings.audience;
+    publishCohortIds.value = [...selectedCohortIds.value];
+    publishListed.value = form.settings.listedForStudents;
     const current = identityChoiceFromSettings();
     // The first time, the name is suggested; afterwards the teacher's last choice is shown.
     const hasChosenBefore = props.quizForm?.settings?.respondentFields !== undefined || form.settings.respondentFields.length > 0;
     publishIdentityChoice.value = hasChosenBefore ? current : { ...current, name: true };
-    showPublishIdentity.value = true;
+    showPublishAudience.value = true;
 };
 
+const togglePublishCohort = (id: number) => {
+    publishCohortIds.value = publishCohortIds.value.includes(id) ? publishCohortIds.value.filter((cid) => cid !== id) : [...publishCohortIds.value, id];
+};
+
+/** Why the exam cannot be published yet from the dialog, if anything. */
+const publishBlocker = computed(() => {
+    if (participantCount.value > 0) {
+        return '';
+    }
+    if (publishAudience.value === null) {
+        return 'Pilih dulu untuk siapa ujian ini.';
+    }
+    if (publishAudience.value === 'cohorts' && publishCohortIds.value.length === 0) {
+        return 'Pilih minimal satu kelompok.';
+    }
+
+    return '';
+});
+
 const confirmPublish = () => {
-    applyIdentityChoice(publishIdentityChoice.value);
-    showPublishIdentity.value = false;
+    if (publishBlocker.value) {
+        return;
+    }
+    if (participantCount.value === 0 && publishAudience.value !== null) {
+        form.settings.audience = publishAudience.value;
+        selectedCohortIds.value = publishAudience.value === 'cohorts' ? [...publishCohortIds.value] : [];
+        if (publishAudience.value === 'public') {
+            form.settings.listedForStudents = publishListed.value;
+            applyIdentityChoice(publishIdentityChoice.value);
+        }
+    }
+    publishAudienceError.value = '';
+    showPublishAudience.value = false;
     setStatus(true);
 };
 
@@ -2301,7 +2495,7 @@ const reloadPage = () => leaveEditor(() => window.location.reload());
 
 // Watch form changes: keep unsaved edits in this browser until the server has them.
 watch(
-    () => [form.title, form.description, form.questions, form.settings],
+    () => [form.title, form.description, form.questions, form.settings, selectedCohortIds.value],
     () => {
         hasUnsavedChanges.value = true;
         editCount++;
@@ -2452,15 +2646,32 @@ watch(
                         </button>
                         <div
                             v-if="showStatusMenu"
-                            class="absolute right-0 top-11 z-50 w-40 rounded-2xl border border-slate-200 bg-white p-2 text-sm font-medium shadow-lg"
+                            class="absolute right-0 top-11 z-50 w-64 rounded-2xl border border-slate-200 bg-white p-2 text-sm font-medium shadow-lg"
+                            data-testid="status-menu"
                         >
+                            <!-- Who the exam is for, before choosing to publish it or keep it a draft -->
+                            <button
+                                type="button"
+                                :class="[
+                                    'mb-1 flex w-full items-start gap-2 rounded-xl px-3 py-2 text-left',
+                                    audienceReminder ? 'bg-amber-50 text-amber-900 hover:bg-amber-100' : 'bg-slate-50 text-slate-700 hover:bg-slate-100',
+                                ]"
+                                @click="openAudienceSettings"
+                            >
+                                <Users :class="['mt-0.5 h-4 w-4 shrink-0', audienceReminder ? 'text-amber-600' : 'text-slate-400']" />
+                                <span class="min-w-0">
+                                    <span class="block text-xs font-bold uppercase tracking-wider opacity-70">Peserta</span>
+                                    <span class="block truncate font-bold">{{ audienceSummary }}</span>
+                                </span>
+                            </button>
                             <button
                                 type="button"
                                 class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-slate-700 hover:bg-slate-50"
                                 @click="requestPublish"
                             >
                                 <span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
-                                <span>Terbitkan</span>
+                                <span>{{ isPublished ? 'Terbit' : 'Terbitkan…' }}</span>
+                                <Check v-if="isPublished" class="ml-auto h-4 w-4 text-emerald-600" />
                             </button>
                             <button
                                 type="button"
@@ -2468,7 +2679,8 @@ watch(
                                 @click="setStatus(false)"
                             >
                                 <span class="h-2.5 w-2.5 rounded-full bg-amber-500"></span>
-                                <span>Jadikan draf</span>
+                                <span>{{ isPublished ? 'Jadikan draf' : 'Draf' }}</span>
+                                <Check v-if="!isPublished" class="ml-auto h-4 w-4 text-amber-600" />
                             </button>
                         </div>
                     </div>
@@ -2624,6 +2836,24 @@ watch(
                             Pulihkan Salinan
                         </button>
                     </div>
+                </div>
+
+                <!-- Who the exam is for still needs the teacher: shown on every tab until it is chosen -->
+                <div
+                    v-if="audienceReminder && !(activeTab === 'settings' && isAudienceSettingsOpen)"
+                    role="status"
+                    class="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:flex-row sm:items-center"
+                    data-testid="audience-reminder"
+                >
+                    <Users class="h-5 w-5 shrink-0 text-amber-600" />
+                    <p class="flex-1 font-medium">{{ audienceReminder }}</p>
+                    <button
+                        type="button"
+                        class="shrink-0 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-amber-700"
+                        @click="openAudienceSettings"
+                    >
+                        Pilih peserta
+                    </button>
                 </div>
 
                 <div v-if="activeTab === 'questions'" :class="['space-y-4', activeDesign ? 'af-designed' : '']" :style="activeDesignVariables">
@@ -4488,659 +4718,271 @@ watch(
                 </section>
 
                 <template v-else-if="activeTab === 'settings'">
-                    <section class="rounded-xl border border-slate-300 bg-white shadow-sm">
-                        <div class="px-5 py-6 sm:px-7 sm:py-7">
+                    <section class="overflow-hidden rounded-xl border border-slate-300 bg-white shadow-sm" data-testid="settings-sections">
+                        <div class="px-5 pb-4 pt-6 sm:px-7">
                             <h2 class="text-xl font-normal text-slate-950 sm:text-2xl">Pengaturan</h2>
-                            <div class="mt-7 border-t border-slate-200"></div>
+                            <p class="mt-1 text-sm text-slate-500">Buka bagian yang ingin diubah; ringkasannya tampil di bawah judul tiap bagian.</p>
+                        </div>
 
-                            <div class="flex items-center justify-between gap-4 py-8 sm:gap-6 sm:px-11 sm:py-16">
-                                <div>
-                                    <h3 class="text-base font-normal text-slate-950 sm:text-xl">Jadikan ujian (dinilai)</h3>
-                                    <p class="mt-1 text-sm text-slate-600 sm:mt-2 sm:text-lg">
-                                        Beri poin dan kunci jawaban: jawaban dinilai otomatis, esai dan berkas dinilai guru
-                                    </p>
-                                </div>
-                                <button
-                                    type="button"
-                                    :class="[
-                                        'relative h-5 w-11 shrink-0 rounded-full transition',
-                                        form.settings.isQuiz ? 'bg-indigo-500' : 'bg-slate-300',
-                                    ]"
-                                    @click="toggleSetting('isQuiz')"
-                                >
-                                    <span
-                                        :class="[
-                                            'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                            form.settings.isQuiz ? 'left-5' : '-left-1',
-                                        ]"
-                                    ></span>
-                                </button>
-                            </div>
-
-                            <!-- Angket berskor: like an interview sheet, each answer has its own score -->
-                            <div
-                                v-if="form.settings.isQuiz"
-                                class="-mt-4 flex items-center justify-between gap-4 pb-8 sm:-mt-8 sm:gap-6 sm:px-11 sm:pb-16"
-                                data-testid="option-scoring-setting"
-                            >
-                                <div>
-                                    <h3 class="text-base font-normal text-slate-950 sm:text-xl">Angket berskor</h3>
-                                    <p class="mt-1 text-sm text-slate-600 sm:mt-2 sm:text-lg">
-                                        Tiap pilihan jawaban diberi skor sendiri (misalnya A = 3, B = 2, C = 1) dan hasilnya dijumlahkan. Tidak ada jawaban
-                                        benar atau salah, cocok untuk angket dan wawancara.
-                                    </p>
-                                </div>
-                                <button
-                                    type="button"
-                                    role="switch"
-                                    aria-label="Angket berskor"
-                                    :aria-checked="Boolean(form.settings.optionScoring)"
-                                    :class="['relative h-5 w-11 shrink-0 rounded-full transition', form.settings.optionScoring ? 'bg-indigo-500' : 'bg-slate-300']"
-                                    @click="toggleSetting('optionScoring')"
-                                >
-                                    <span
-                                        :class="[
-                                            'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                            form.settings.optionScoring ? 'left-5' : '-left-1',
-                                        ]"
-                                    ></span>
-                                </button>
-                            </div>
-
-                            <!-- Mode pewawancara: one questionnaire filled for every candidate in turn -->
-                            <div
-                                v-if="isOptionScoring"
-                                class="-mt-4 flex items-center justify-between gap-4 pb-8 sm:-mt-8 sm:gap-6 sm:px-11 sm:pb-16"
-                                data-testid="interview-mode-setting"
-                            >
-                                <div>
-                                    <h3 class="text-base font-normal text-slate-950 sm:text-xl">Mode pewawancara</h3>
-                                    <p class="mt-1 text-sm text-slate-600 sm:mt-2 sm:text-lg">
-                                        Penguji mengisi angket untuk setiap calon secara bergantian. Sebelum mulai, penguji menulis nama calon, nomor pendaftaran dan
-                                        asal sekolah. Satu akun bisa mengisi berkali-kali; setiap isian tercatat atas nama calonnya.
-                                    </p>
-                                </div>
-                                <button
-                                    type="button"
-                                    role="switch"
-                                    aria-label="Mode pewawancara"
-                                    :aria-checked="Boolean(form.settings.interviewMode)"
-                                    :class="['relative h-5 w-11 shrink-0 rounded-full transition', form.settings.interviewMode ? 'bg-indigo-500' : 'bg-slate-300']"
-                                    @click="toggleSetting('interviewMode')"
-                                >
-                                    <span
-                                        :class="[
-                                            'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                            form.settings.interviewMode ? 'left-5' : '-left-1',
-                                        ]"
-                                    ></span>
-                                </button>
-                            </div>
-
-                            <div class="border-t border-slate-200"></div>
-
-                            <section class="py-8 sm:px-11 sm:py-12">
-                                <button
-                                    type="button"
-                                    class="flex w-full items-start justify-between gap-5 text-left"
-                                    @click="isResponsesSettingsOpen = !isResponsesSettingsOpen"
-                                >
-                                    <span>
-                                        <span class="block text-base font-normal text-slate-950 sm:text-xl">Jawaban</span>
-                                        <span class="mt-1 block text-sm text-slate-600 sm:mt-2 sm:text-lg"
-                                            >Atur cara jawaban dikumpulkan</span
-                                        >
-                                    </span>
-                                    <ChevronDown
-                                        :class="['mt-2 h-6 w-6 shrink-0 transition-transform', isResponsesSettingsOpen ? 'rotate-180' : '']"
-                                    />
-                                </button>
-
-                                <div v-if="isResponsesSettingsOpen" class="mt-8 space-y-8 sm:mt-10 sm:space-y-9">
-                                    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-8 sm:pl-11">
-                                        <span>
-                                            <label class="block text-base font-normal text-slate-950 sm:text-xl" for="emailCollectionMode"
-                                                >Kumpulkan alamat email</label
-                                            >
-                                            <span class="mt-1 block text-sm text-slate-500">Untuk peserta tamu; siswa dengan akun sudah dikenali dari akunnya.</span>
-                                        </span>
-                                        <select
-                                            id="emailCollectionMode"
-                                            v-model="form.settings.emailCollectionMode"
-                                            class="h-12 w-full rounded border border-slate-300 bg-white px-4 text-base text-slate-950 focus:border-indigo-500 focus:ring-indigo-500 sm:h-14 sm:w-64 sm:px-5 sm:text-lg"
-                                            @change="markSettingsChanged"
-                                        >
-                                            <option value="none">Tidak dikumpulkan</option>
-                                            <option value="responder">Diisi peserta</option>
-                                        </select>
-                                    </div>
-
-                                    <p class="text-sm font-bold uppercase tracking-widest text-slate-600 sm:pl-11">Kesempatan mengerjakan</p>
-                                    <div class="flex items-center justify-between gap-4 sm:gap-8 sm:pl-11">
-                                        <span>
-                                            <span class="block text-base font-normal text-slate-950 sm:text-xl">Batas pengerjaan per siswa</span>
-                                            <span class="mt-1 block text-sm text-slate-500"
-                                                >Setiap pengerjaan disimpan dengan jawaban dan nilainya sendiri: yang lama tidak tertimpa.</span
-                                            >
-                                        </span>
-                                        <select
-                                            v-model.number="form.settings.maxAttempts"
-                                            aria-label="Batas pengerjaan per siswa"
-                                            class="h-11 shrink-0 rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800"
-                                            @change="updateMaxAttempts"
-                                        >
-                                            <option :value="0">Tanpa batas</option>
-                                            <option v-for="count in 10" :key="count" :value="count">{{ count }} kali</option>
-                                            <option v-if="form.settings.maxAttempts > 10" :value="form.settings.maxAttempts">
-                                                {{ form.settings.maxAttempts }} kali
-                                            </option>
-                                        </select>
-                                    </div>
-                                </div>
-                            </section>
-
-                            <div class="border-t border-slate-200"></div>
-
-                            <section class="py-8 sm:px-11 sm:py-12">
-                                <button
-                                    type="button"
-                                    class="flex w-full items-start justify-between gap-5 text-left"
-                                    @click="isCohortSettingsOpen = !isCohortSettingsOpen"
-                                >
-                                    <span>
-                                        <span class="flex flex-wrap items-center gap-2 text-base font-normal text-slate-950 sm:text-xl">
-                                            <span>Peserta & Kelompok</span>
-                                            <span
-                                                v-if="selectedCohortIds.length > 0"
-                                                class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800"
-                                            >
-                                                {{ selectedCohortIds.length }} Kelompok Terpilih
-                                            </span>
-                                        </span>
-                                        <span class="mt-1 block text-sm text-slate-600 sm:mt-2 sm:text-lg">
-                                            Batasi formulir agar hanya dapat dikerjakan oleh anggota kelompok/rombel tertentu
-                                        </span>
-                                    </span>
-                                    <ChevronDown :class="['mt-2 h-6 w-6 shrink-0 transition-transform', isCohortSettingsOpen ? 'rotate-180' : '']" />
-                                </button>
-
-                                <div v-if="isCohortSettingsOpen" class="mt-8 space-y-6 sm:mt-10 sm:pl-11">
-                                    <div class="grid max-w-xl grid-cols-1 gap-3 sm:grid-cols-2">
-                                        <label
-                                            class="flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition"
-                                            :class="
-                                                !isCohortRestricted
-                                                    ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-500/20'
-                                                    : 'border-slate-200 hover:bg-slate-50'
-                                            "
-                                        >
-                                            <input
-                                                type="radio"
-                                                name="cohort_restriction_type"
-                                                :checked="!isCohortRestricted"
-                                                @change="setCohortRestriction(false)"
-                                                class="mt-1 text-indigo-600 focus:ring-indigo-500"
-                                            />
-                                            <div>
-                                                <span class="block text-base font-bold text-slate-900">Terbuka untuk Semua (Publik)</span>
-                                                <span class="text-sm text-slate-500"
-                                                    >Siapapun yang memiliki tautan dapat mengisi dan mengerjakan formulir ini.</span
-                                                >
-                                            </div>
-                                        </label>
-
-                                        <label
-                                            class="flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition"
-                                            :class="
-                                                isCohortRestricted
-                                                    ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-500/20'
-                                                    : 'border-slate-200 hover:bg-slate-50'
-                                            "
-                                        >
-                                            <input
-                                                type="radio"
-                                                name="cohort_restriction_type"
-                                                :checked="isCohortRestricted"
-                                                @change="setCohortRestriction(true)"
-                                                class="mt-1 text-indigo-600 focus:ring-indigo-500"
-                                            />
-                                            <div>
-                                                <span class="block text-base font-bold text-slate-900">Khusus Kelompok Tertentu</span>
-                                                <span class="text-sm text-slate-500"
-                                                    >Hanya siswa yang terdaftar di kelompok terpilih yang dapat mengakses formulir.</span
-                                                >
-                                            </div>
-                                        </label>
-                                    </div>
-
-                                    <!-- Public: on the students' Beranda, or opened by its link only -->
-                                    <div
-                                        v-if="!isCohortRestricted"
-                                        class="mt-5 flex max-w-xl items-center justify-between gap-4 rounded-2xl border border-slate-200 p-4"
-                                        data-testid="listed-for-students-setting"
+                        <!-- Peserta: who the exam is for, not chosen until the teacher picks -->
+                        <SettingsSection
+                            id="settings-audience"
+                            v-model:open="isAudienceSettingsOpen"
+                            title="Peserta"
+                            :summary="audienceSummary"
+                            :icon="Users"
+                            :attention="isAudienceUnchosen || hasNoCohortChosen"
+                            data-testid="audience-settings"
+                        >
+                            <p v-if="participantCount > 0" class="rounded-2xl border border-rose-200 bg-rose-50/60 p-4 text-sm text-rose-900">
+                                Ujian {{ followUp?.kind === 'remedial' ? 'remedial' : 'pengayaan' }} ini khusus untuk {{ participantCount }} siswa terpilih.
+                                Mereka masuk dengan akunnya, jadi tidak ada yang perlu dipilih di sini.
+                            </p>
+                            <template v-else>
+                                <p v-if="isAudienceUnchosen" class="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-sm font-semibold text-amber-900">
+                                    Belum dipilih. Tentukan untuk siapa ujian ini sebelum diterbitkan.
+                                </p>
+                                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Peserta ujian">
+                                    <label
+                                        class="flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition"
+                                        :class="
+                                            form.settings.audience === 'public'
+                                                ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-500/20'
+                                                : 'border-slate-200 hover:bg-slate-50'
+                                        "
+                                        data-testid="audience-public"
                                     >
-                                        <div>
-                                            <p class="text-base font-bold text-slate-900">Tampilkan di Beranda siswa</p>
-                                            <p class="mt-0.5 text-sm text-slate-500">
-                                                {{
-                                                    form.settings.listedForStudents
-                                                        ? 'Siswa melihat formulir ini di daftar ujian Beranda mereka.'
-                                                        : 'Tersembunyi dari Beranda siswa: hanya bisa dibuka lewat tautan, misalnya untuk tes wawancara.'
-                                                }}
-                                            </p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            role="switch"
-                                            aria-label="Tampilkan di Beranda siswa"
-                                            :aria-checked="Boolean(form.settings.listedForStudents)"
-                                            :class="['relative h-5 w-11 shrink-0 rounded-full transition', form.settings.listedForStudents ? 'bg-indigo-500' : 'bg-slate-300']"
-                                            @click="toggleSetting('listedForStudents')"
-                                        >
-                                            <span
-                                                :class="[
-                                                    'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                                    form.settings.listedForStudents ? 'left-5' : '-left-1',
-                                                ]"
-                                            ></span>
-                                        </button>
-                                    </div>
+                                        <input
+                                            type="radio"
+                                            name="audience"
+                                            value="public"
+                                            :checked="form.settings.audience === 'public'"
+                                            class="mt-1 text-indigo-600 focus:ring-indigo-500"
+                                            @change="setAudience('public')"
+                                        />
+                                        <span>
+                                            <span class="block text-base font-bold text-slate-900">Umum</span>
+                                            <span class="text-sm text-slate-500">Semua siswa, juga peserta tamu yang punya tautan.</span>
+                                        </span>
+                                    </label>
+                                    <label
+                                        class="flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition"
+                                        :class="
+                                            form.settings.audience === 'cohorts'
+                                                ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-500/20'
+                                                : 'border-slate-200 hover:bg-slate-50'
+                                        "
+                                        data-testid="audience-cohorts"
+                                    >
+                                        <input
+                                            type="radio"
+                                            name="audience"
+                                            value="cohorts"
+                                            :checked="form.settings.audience === 'cohorts'"
+                                            class="mt-1 text-indigo-600 focus:ring-indigo-500"
+                                            @change="setAudience('cohorts')"
+                                        />
+                                        <span>
+                                            <span class="block text-base font-bold text-slate-900">Kelompok tertentu</span>
+                                            <span class="text-sm text-slate-500">Hanya anggota kelompok yang dipilih; mereka masuk dengan akunnya.</span>
+                                        </span>
+                                    </label>
+                                </div>
 
-                                    <!-- Guests' identity when public -->
-                                    <div v-if="!isCohortRestricted" class="mt-5 max-w-xl space-y-3">
-                                        <div>
-                                            <p class="text-sm font-bold uppercase tracking-wider text-slate-500">Identitas Peserta Tamu</p>
-                                            <p class="mt-1 text-sm text-slate-500">
-                                                Diisi peserta tanpa akun di layar konfirmasi, sebelum mulai mengerjakan.
-                                            </p>
-                                        </div>
+                                <template v-if="form.settings.audience === 'public'">
+                                    <SettingSwitch
+                                        :model-value="Boolean(form.settings.listedForStudents)"
+                                        label="Tampilkan di Beranda siswa"
+                                        :hint="
+                                            form.settings.listedForStudents
+                                                ? 'Siswa melihat ujian ini di daftar ujian Beranda mereka.'
+                                                : 'Tersembunyi dari Beranda siswa: hanya bisa dibuka lewat tautan, misalnya untuk tes wawancara.'
+                                        "
+                                        data-testid="listed-for-students-setting"
+                                        @update:model-value="toggleSetting('listedForStudents')"
+                                    />
+                                    <div class="space-y-2.5">
+                                        <p class="text-sm font-bold text-slate-900">Data peserta tamu</p>
+                                        <p class="text-sm text-slate-500">
+                                            Diisi peserta tanpa akun sebelum mulai. Siswa yang masuk dengan akun dikenali dari akunnya.
+                                        </p>
                                         <IdentityFieldsChecklist v-model="identityChecklist" />
                                     </div>
+                                </template>
 
-                                    <!-- Cohort Checklist when restricted -->
-                                    <div v-if="isCohortRestricted" class="mt-5 space-y-3">
-                                        <p class="text-sm font-bold uppercase tracking-wider text-slate-500">Pilih Kelompok yang Diizinkan:</p>
-
-                                        <div
-                                            v-if="props.quizForm?.availableCohorts?.length"
-                                            class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3"
-                                        >
-                                            <div
-                                                v-for="c in props.quizForm.availableCohorts"
-                                                :key="c.id"
-                                                @click="toggleCohort(c.id)"
-                                                class="flex cursor-pointer select-none items-center justify-between rounded-2xl border p-3.5 transition"
-                                                :class="
-                                                    selectedCohortIds.includes(c.id)
-                                                        ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/20'
-                                                        : 'border-slate-200 hover:bg-slate-50'
-                                                "
-                                            >
-                                                <div class="flex items-center gap-3">
-                                                    <div
-                                                        class="flex h-5 w-5 items-center justify-center rounded-md border"
-                                                        :class="
-                                                            selectedCohortIds.includes(c.id)
-                                                                ? 'border-emerald-600 bg-emerald-600 text-white'
-                                                                : 'border-slate-300 bg-white'
-                                                        "
-                                                    >
-                                                        <Check v-if="selectedCohortIds.includes(c.id)" class="h-3.5 w-3.5 stroke-[3]" />
-                                                    </div>
-                                                    <div>
-                                                        <div class="text-sm font-bold text-slate-900">{{ c.name }}</div>
-                                                        <div v-if="c.code" class="font-mono text-xs text-slate-400">{{ c.code }}</div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div
-                                            v-else
-                                            class="flex items-center justify-between rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
-                                        >
-                                            <span
-                                                >Belum ada Kelompok yang tersedia di sistem. Buat Kelompok terlebih dahulu di menu Kelompok & Kelas.</span
-                                            >
-                                            <Link :href="route('cohorts.index')" class="ml-2 font-bold underline">Kelola Kelompok</Link>
-                                        </div>
-
-                                        <p v-if="selectedCohortIds.length === 0" class="text-sm font-medium text-red-600">
-                                            * Harap pilih minimal satu Kelompok jika pembatasan aktif, atau pilih "Terbuka untuk Semua".
-                                        </p>
-                                    </div>
-                                </div>
-                            </section>
-
-                            <div class="border-t border-slate-200"></div>
-
-                            <section class="py-8 sm:px-11 sm:py-12">
-                                <button
-                                    type="button"
-                                    class="flex w-full items-start justify-between gap-5 text-left"
-                                    @click="isPresentationSettingsOpen = !isPresentationSettingsOpen"
-                                >
-                                    <span>
-                                        <span class="block text-base font-normal text-slate-950 sm:text-xl">Tampilan</span>
-                                        <span class="mt-1 block text-sm text-slate-600 sm:mt-2 sm:text-lg"
-                                            >Atur tampilan soal dan halaman setelah mengirim</span
-                                        >
-                                    </span>
-                                    <ChevronDown
-                                        :class="['mt-2 h-6 w-6 shrink-0 transition-transform', isPresentationSettingsOpen ? 'rotate-180' : '']"
-                                    />
-                                </button>
-
-                                <div v-if="isPresentationSettingsOpen" class="mt-8 space-y-8 sm:mt-10 sm:space-y-9">
-                                    <p class="text-sm font-bold uppercase tracking-widest text-slate-600 sm:pl-11">Tampilan soal</p>
-                                    <div class="flex items-center justify-between gap-4 sm:gap-8 sm:pl-11">
-                                        <span class="block text-base font-normal text-slate-950 sm:text-xl">Tampilkan bilah kemajuan</span>
+                                <div v-if="form.settings.audience === 'cohorts'" class="space-y-3">
+                                    <p class="text-sm font-bold text-slate-900">Kelompok yang boleh mengerjakan</p>
+                                    <div v-if="props.quizForm?.availableCohorts?.length" class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                                         <button
+                                            v-for="c in props.quizForm.availableCohorts"
+                                            :key="c.id"
                                             type="button"
-                                            :class="[
-                                                'relative h-5 w-11 shrink-0 rounded-full transition',
-                                                form.settings.showProgress ? 'bg-indigo-500' : 'bg-slate-300',
-                                            ]"
-                                            @click="toggleSetting('showProgress')"
+                                            role="checkbox"
+                                            :aria-checked="selectedCohortIds.includes(c.id)"
+                                            class="flex select-none items-center gap-3 rounded-2xl border p-3.5 text-left transition"
+                                            :class="
+                                                selectedCohortIds.includes(c.id)
+                                                    ? 'border-emerald-500 bg-emerald-50/50 ring-2 ring-emerald-500/20'
+                                                    : 'border-slate-200 hover:bg-slate-50'
+                                            "
+                                            @click="toggleCohort(c.id)"
                                         >
                                             <span
-                                                :class="[
-                                                    'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                                    form.settings.showProgress ? 'left-5' : '-left-1',
-                                                ]"
-                                            ></span>
-                                        </button>
-                                    </div>
-
-                                    <div class="flex items-center justify-between gap-4 sm:gap-8 sm:pl-11">
-                                        <span class="block text-base font-normal text-slate-950 sm:text-xl">Acak urutan soal</span>
-                                        <button
-                                            type="button"
-                                            :class="[
-                                                'relative h-5 w-11 shrink-0 rounded-full transition',
-                                                form.settings.shuffleQuestions ? 'bg-indigo-500' : 'bg-slate-300',
-                                            ]"
-                                            @click="toggleSetting('shuffleQuestions')"
-                                        >
-                                            <span
-                                                :class="[
-                                                    'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                                    form.settings.shuffleQuestions ? 'left-5' : '-left-1',
-                                                ]"
-                                            ></span>
-                                        </button>
-                                    </div>
-
-                                    <div class="flex items-center justify-between gap-4 sm:gap-8 sm:pl-11">
-                                        <div>
-                                            <span class="block text-base font-normal text-slate-950 sm:text-xl">Acak urutan pilihan jawaban</span>
-                                            <span class="mt-1 block text-sm text-slate-500">
-                                                Tiap siswa melihat pilihan A–E dalam urutan berbeda, tetap sama walau halaman dimuat ulang. Pilihan
-                                                seperti "Semua jawaban benar" atau "A dan C benar" membuat soal itu tidak diacak.
+                                                class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border"
+                                                :class="selectedCohortIds.includes(c.id) ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white'"
+                                            >
+                                                <Check v-if="selectedCohortIds.includes(c.id)" class="h-3.5 w-3.5 stroke-[3]" />
                                             </span>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            role="switch"
-                                            :aria-checked="Boolean(form.settings.shuffleOptions)"
-                                            aria-label="Acak urutan pilihan jawaban"
-                                            :class="[
-                                                'relative h-5 w-11 shrink-0 rounded-full transition',
-                                                form.settings.shuffleOptions ? 'bg-indigo-500' : 'bg-slate-300',
-                                            ]"
-                                            @click="toggleSetting('shuffleOptions')"
-                                        >
-                                            <span
-                                                :class="[
-                                                    'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                                    form.settings.shuffleOptions ? 'left-5' : '-left-1',
-                                                ]"
-                                            ></span>
-                                        </button>
-                                    </div>
-
-                                    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-8 sm:pl-11">
-                                        <div>
-                                            <span class="block text-base font-normal text-slate-950 sm:text-xl">Pembagian Tampilan Soal</span>
-                                            <span class="mt-1 block text-sm text-slate-500">Atur jumlah butir soal yang ditampilkan per halaman untuk siswa</span>
-                                        </div>
-                                        <select
-                                            v-model="form.settings.questionsPerPage"
-                                            class="h-11 w-full rounded-2xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 outline-none transition hover:border-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 sm:w-auto"
-                                            @change="markSettingsChanged"
-                                        >
-                                            <option value="all">Semua Soal (1 Halaman Penuh)</option>
-                                            <option value="1">1 Soal per Halaman</option>
-                                            <option value="2">2 Soal per Halaman</option>
-                                            <option value="3">3 Soal per Halaman</option>
-                                            <option value="4">4 Soal per Halaman</option>
-                                            <option value="5">5 Soal per Halaman</option>
-                                            <option value="6">6 Soal per Halaman</option>
-                                            <option value="7">7 Soal per Halaman</option>
-                                            <option value="8">8 Soal per Halaman</option>
-                                            <option value="9">9 Soal per Halaman</option>
-                                            <option value="10">10 Soal per Halaman</option>
-                                        </select>
-                                    </div>
-
-                                    <QuestionDrawSettings
-                                        :draw="form.settings.questionDraw"
-                                        :question-ids="answerableQuestions.map((question: Question) => question.id)"
-                                        :difficulties="questionDifficulties"
-                                        @update:draw="
-                                            form.settings.questionDraw = $event;
-                                            markSettingsChanged();
-                                        "
-                                    />
-
-                                    <p class="text-sm font-bold uppercase tracking-widest text-slate-600 sm:pl-11">Setelah mengirim</p>
-                                    <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-8 sm:pl-11">
-                                        <span>
-                                            <span class="block text-base font-normal text-slate-950 sm:text-xl">Pesan konfirmasi</span>
-                                            <span class="mt-1 block text-sm italic text-slate-600 sm:mt-2 sm:text-lg">{{
-                                                form.settings.confirmationMessage
-                                            }}</span>
-                                        </span>
-                                        <input
-                                            v-model="form.settings.confirmationMessage"
-                                            type="text"
-                                            class="h-11 w-full rounded border border-slate-200 px-3 text-left text-base font-semibold text-blue-600 outline-none hover:border-slate-200 focus:border-indigo-500 focus:text-slate-900 sm:w-80 sm:border-transparent sm:text-right sm:text-lg"
-                                            @input="markSettingsChanged"
-                                        />
-                                    </div>
-
-                                    <div class="flex items-center justify-between gap-4 sm:gap-8 sm:pl-11">
-                                        <span class="block text-base font-normal text-slate-950 sm:text-xl"
-                                            >Tampilkan tautan untuk mengirim jawaban lagi</span
-                                        >
-                                        <button
-                                            type="button"
-                                            :class="[
-                                                'relative h-5 w-11 shrink-0 rounded-full transition',
-                                                form.settings.showSubmitAnotherResponse ? 'bg-indigo-500' : 'bg-slate-300',
-                                            ]"
-                                            @click="toggleSetting('showSubmitAnotherResponse')"
-                                        >
-                                            <span
-                                                :class="[
-                                                    'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                                    form.settings.showSubmitAnotherResponse ? 'left-5' : '-left-1',
-                                                ]"
-                                            ></span>
-                                        </button>
-                                    </div>
-
-                                    <div class="flex items-center justify-between gap-4 sm:gap-8 sm:pl-11">
-                                        <span>
-                                            <span class="block text-base font-normal text-slate-950 sm:text-xl">Tampilkan "Dibuat dengan {{ BRAND_NAME }}"</span>
-                                            <span class="mt-1 block text-sm text-slate-600 sm:text-lg">Satu baris kecil di bawah layar selesai.</span>
-                                        </span>
-                                        <button
-                                            type="button"
-                                            role="switch"
-                                            :aria-checked="Boolean(form.settings.showMadeWith)"
-                                            :aria-label="`Tampilkan Dibuat dengan ${BRAND_NAME}`"
-                                            :class="['relative h-5 w-11 shrink-0 rounded-full transition', form.settings.showMadeWith ? 'bg-indigo-500' : 'bg-slate-300']"
-                                            @click="toggleSetting('showMadeWith')"
-                                        >
-                                            <span
-                                                :class="[
-                                                    'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                                    form.settings.showMadeWith ? 'left-5' : '-left-1',
-                                                ]"
-                                            ></span>
-                                        </button>
-                                    </div>
-
-                                    <div class="sm:pl-11">
-                                        <div class="flex items-center justify-between gap-4 sm:gap-8">
-                                            <span>
-                                                <span class="block text-base font-normal text-slate-950 sm:text-xl">Tampilkan hasil ke siswa</span>
-                                                <span class="mt-1 block text-sm text-slate-600 sm:text-lg"
-                                                    >Siswa melihat nilainya di layar selesai dan di halaman hasil. Bisa dinyalakan kapan saja, juga setelah
-                                                    ujian.</span
-                                                >
+                                            <span class="min-w-0">
+                                                <span class="block text-sm font-bold text-slate-900">{{ c.name }}</span>
+                                                <span v-if="c.code" class="block font-mono text-xs text-slate-400">{{ c.code }}</span>
                                             </span>
-                                            <button
-                                                type="button"
-                                                role="switch"
-                                                :aria-checked="Boolean(form.settings.showResultsSummary)"
-                                                aria-label="Tampilkan hasil ke siswa"
-                                                :class="[
-                                                    'relative h-5 w-11 shrink-0 rounded-full transition',
-                                                    form.settings.showResultsSummary ? 'bg-indigo-500' : 'bg-slate-300',
-                                                ]"
-                                                @click="toggleSetting('showResultsSummary')"
-                                            >
-                                                <span
-                                                    :class="[
-                                                        'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                                        form.settings.showResultsSummary ? 'left-5' : '-left-1',
-                                                    ]"
-                                                ></span>
-                                            </button>
-                                        </div>
-                                        <div v-if="form.settings.showResultsSummary" class="mt-4 space-y-2 rounded-2xl bg-slate-50 p-4">
-                                            <label class="flex cursor-pointer items-start gap-3">
-                                                <input
-                                                    v-model="form.settings.resultsDetail"
-                                                    type="radio"
-                                                    value="score"
-                                                    class="mt-1 h-4 w-4 text-indigo-600"
-                                                    @change="markSettingsChanged"
-                                                />
-                                                <span class="text-sm text-slate-700"><b>Nilai saja.</b> Kunci jawaban tetap rahasia.</span>
-                                            </label>
-                                            <label class="flex cursor-pointer items-start gap-3">
-                                                <input
-                                                    v-model="form.settings.resultsDetail"
-                                                    type="radio"
-                                                    value="full"
-                                                    class="mt-1 h-4 w-4 text-indigo-600"
-                                                    @change="markSettingsChanged"
-                                                />
-                                                <span class="text-sm text-slate-700"
-                                                    ><b>Nilai, jawaban benar, pembahasan, dan komentar guru</b> untuk setiap soal.</span
-                                                >
-                                            </label>
-                                            <p v-if="form.settings.resultsDetail === 'full'" class="text-xs font-semibold text-amber-700">
-                                                Nyalakan setelah semua siswa selesai agar kunci jawaban tidak tersebar ke siswa yang belum mengerjakan.
-                                            </p>
-                                        </div>
-                                    </div>
-
-                                    <p class="text-sm font-bold uppercase tracking-widest text-slate-600 sm:pl-11">Pembatasan</p>
-                                    <div class="flex items-center justify-between gap-4 sm:gap-8 sm:pl-11">
-                                        <span class="block text-base font-normal text-slate-950 sm:text-xl"
-                                            >Matikan simpan otomatis jawaban siswa</span
-                                        >
-                                        <button
-                                            type="button"
-                                            :class="[
-                                                'relative h-5 w-11 shrink-0 rounded-full transition',
-                                                form.settings.disableRespondentAutosave ? 'bg-indigo-500' : 'bg-slate-300',
-                                            ]"
-                                            @click="toggleSetting('disableRespondentAutosave')"
-                                        >
-                                            <span
-                                                :class="[
-                                                    'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                                    form.settings.disableRespondentAutosave ? 'left-5' : '-left-1',
-                                                ]"
-                                            ></span>
                                         </button>
                                     </div>
-                                </div>
-                            </section>
-                        </div>
-                    </section>
-
-                    <section class="mt-5 rounded-xl border border-slate-300 bg-white shadow-sm">
-                        <div class="px-5 py-6 sm:px-7 sm:py-7">
-                            <h2 class="text-xl font-normal text-slate-950 sm:text-2xl">Keamanan & Batas</h2>
-                            <div class="mt-7 border-t border-slate-200"></div>
-
-                            <div class="flex items-center justify-between gap-4 py-8 sm:gap-6 sm:px-11 sm:py-12">
-                                <div>
-                                    <h3 class="text-base font-normal text-slate-950 sm:text-xl">Kunci saat siswa pindah tab</h3>
-                                    <p class="mt-1 text-sm text-slate-600 sm:mt-2 sm:text-lg">
-                                        Ujian langsung terkunci bila siswa meninggalkan halaman ujian; pengawas yang membukanya.
+                                    <div
+                                        v-else
+                                        class="flex items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+                                    >
+                                        <span>Belum ada kelompok. Buat dulu di menu Kelompok &amp; Kelas.</span>
+                                        <Link :href="route('cohorts.index')" class="shrink-0 font-bold underline">Kelola Kelompok</Link>
+                                    </div>
+                                    <p v-if="selectedCohortIds.length === 0" class="text-sm font-semibold text-red-600">
+                                        Pilih minimal satu kelompok. Tanpa kelompok, ujian terbuka untuk semua siswa.
                                     </p>
                                 </div>
-                                <button
-                                    type="button"
-                                    :class="[
-                                        'relative h-5 w-11 shrink-0 rounded-full transition',
-                                        form.settings.lockOnBlur ? 'bg-indigo-500' : 'bg-slate-300',
-                                    ]"
-                                    @click="toggleSetting('lockOnBlur')"
+                            </template>
+                        </SettingsSection>
+
+                        <!-- Jenis & penilaian: one choice for the kind of form, and what students see of their results -->
+                        <SettingsSection
+                            v-model:open="isGradingSettingsOpen"
+                            title="Jenis & penilaian"
+                            :summary="gradingSummary"
+                            :icon="ClipboardCheck"
+                            data-testid="grading-settings"
+                        >
+                            <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="Jenis formulir">
+                                <label
+                                    v-for="kind in QUIZ_KINDS"
+                                    :key="kind.value"
+                                    class="flex cursor-pointer items-start gap-3 rounded-2xl border p-3.5 transition"
+                                    :class="quizKind === kind.value ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-500/20' : 'border-slate-200 hover:bg-slate-50'"
+                                    :data-testid="`quiz-kind-${kind.value}`"
                                 >
-                                    <span
-                                        :class="[
-                                            'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                            form.settings.lockOnBlur ? 'left-5' : '-left-1',
-                                        ]"
-                                    ></span>
-                                </button>
+                                    <input
+                                        type="radio"
+                                        name="quiz_kind"
+                                        :value="kind.value"
+                                        :checked="quizKind === kind.value"
+                                        class="mt-1 text-indigo-600 focus:ring-indigo-500"
+                                        @change="setQuizKind(kind.value)"
+                                    />
+                                    <span>
+                                        <span class="block text-sm font-bold text-slate-900">{{ kind.label }}</span>
+                                        <span class="block text-xs text-slate-500">{{ kind.hint }}</span>
+                                    </span>
+                                </label>
                             </div>
 
-                            <div class="border-t border-slate-200"></div>
-
-                            <div class="flex items-center justify-between gap-4 py-8 sm:gap-6 sm:px-11 sm:py-12">
-                                <div>
-                                    <h3 class="text-base font-normal text-slate-950 sm:text-xl">Batas Waktu Pengerjaan (Menit)</h3>
-                                    <p class="mt-1 text-sm text-slate-600 sm:mt-2 sm:text-lg">
-                                        Batasi waktu pengisian formulir (0 atau kosong untuk tanpa batas waktu)
+                            <div v-if="quizKind !== 'plain'">
+                                <SettingSwitch
+                                    :model-value="Boolean(form.settings.showResultsSummary)"
+                                    label="Tampilkan hasil ke siswa"
+                                    hint="Di layar selesai dan halaman hasil. Bisa dinyalakan kapan saja, juga setelah ujian."
+                                    @update:model-value="toggleSetting('showResultsSummary')"
+                                />
+                                <div v-if="form.settings.showResultsSummary" class="mt-3 space-y-2 rounded-2xl bg-slate-50 p-4">
+                                    <label class="flex cursor-pointer items-start gap-3">
+                                        <input
+                                            v-model="form.settings.resultsDetail"
+                                            type="radio"
+                                            value="score"
+                                            class="mt-1 h-4 w-4 text-indigo-600"
+                                            @change="markSettingsChanged"
+                                        />
+                                        <span class="text-sm text-slate-700"><b>Nilai saja.</b> Kunci jawaban tetap rahasia.</span>
+                                    </label>
+                                    <label class="flex cursor-pointer items-start gap-3">
+                                        <input
+                                            v-model="form.settings.resultsDetail"
+                                            type="radio"
+                                            value="full"
+                                            class="mt-1 h-4 w-4 text-indigo-600"
+                                            @change="markSettingsChanged"
+                                        />
+                                        <span class="text-sm text-slate-700"><b>Nilai, jawaban benar, pembahasan, dan komentar guru</b> untuk setiap soal.</span>
+                                    </label>
+                                    <p v-if="form.settings.resultsDetail === 'full'" class="text-xs font-semibold text-amber-700">
+                                        Nyalakan setelah semua siswa selesai agar kunci jawaban tidak tersebar ke siswa yang belum mengerjakan.
                                     </p>
                                 </div>
-                                <div class="flex shrink-0 items-center gap-2">
+                            </div>
+                        </SettingsSection>
+
+                        <!-- Waktu & kesempatan: duration, attempts, schedule; the tab-switch lock lives on the Keamanan tab -->
+                        <SettingsSection
+                            v-model:open="isAttemptSettingsOpen"
+                            title="Waktu & kesempatan"
+                            :summary="attemptSummary"
+                            :icon="Timer"
+                            data-testid="attempt-settings"
+                        >
+                            <div class="flex items-center justify-between gap-4 sm:gap-8">
+                                <span class="min-w-0">
+                                    <label for="setting-time-limit" class="block text-base text-slate-950">Batas waktu pengerjaan</label>
+                                    <span class="mt-0.5 block text-sm text-slate-500">0 berarti tanpa batas waktu.</span>
+                                </span>
+                                <span class="flex shrink-0 items-center gap-2">
                                     <input
+                                        id="setting-time-limit"
                                         v-model.number="form.settings.timeLimit"
                                         type="number"
                                         min="0"
-                                        class="h-11 w-20 rounded border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500 sm:h-12 sm:w-28 sm:px-4 sm:text-lg"
+                                        class="h-11 w-20 rounded-xl border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500 sm:w-24"
                                         @change="markSettingsChanged"
                                     />
-                                    <span class="text-sm text-slate-600 sm:text-lg">menit</span>
-                                </div>
+                                    <span class="text-sm text-slate-600">menit</span>
+                                </span>
                             </div>
 
-                            <div class="border-t border-slate-200"></div>
+                            <div class="flex items-center justify-between gap-4 sm:gap-8">
+                                <span class="min-w-0">
+                                    <label for="setting-max-attempts" class="block text-base text-slate-950">Kesempatan per siswa</label>
+                                    <span class="mt-0.5 block text-sm text-slate-500">Setiap pengerjaan disimpan dengan jawaban dan nilainya sendiri.</span>
+                                </span>
+                                <select
+                                    id="setting-max-attempts"
+                                    v-model.number="form.settings.maxAttempts"
+                                    class="h-11 shrink-0 rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800"
+                                    @change="updateMaxAttempts"
+                                >
+                                    <option :value="0">Tanpa batas</option>
+                                    <option v-for="count in 10" :key="count" :value="count">{{ count }} kali</option>
+                                    <option v-if="form.settings.maxAttempts > 10" :value="form.settings.maxAttempts">{{ form.settings.maxAttempts }} kali</option>
+                                </select>
+                            </div>
+
+                            <SettingSwitch
+                                v-if="form.settings.maxAttempts !== 1"
+                                :model-value="Boolean(form.settings.showSubmitAnotherResponse)"
+                                label="Tautan “Kirim jawaban lagi”"
+                                hint="Di layar selesai, untuk siswa yang masih punya kesempatan."
+                                @update:model-value="toggleSetting('showSubmitAnotherResponse')"
+                            />
 
                             <!-- When students may start: closed before, and the time runs out at the closing time -->
-                            <div class="py-8 sm:px-11 sm:py-12">
-                                <h3 class="text-base font-normal text-slate-950 sm:text-xl">Jadwal ujian</h3>
-                                <p class="mt-1 text-sm text-slate-600 sm:mt-2 sm:text-lg">
-                                    Siswa hanya dapat mulai di antara waktu buka dan tutup. Saat ujian ditutup, waktu siswa yang masih mengerjakan habis dan
-                                    jawabannya terkirim otomatis.
+                            <div>
+                                <p class="text-base text-slate-950">Jadwal ujian</p>
+                                <p class="mt-0.5 text-sm text-slate-500">
+                                    Siswa hanya bisa mulai di antara waktu buka dan tutup. Saat ditutup, jawaban yang masih dikerjakan terkirim otomatis.
                                 </p>
-                                <div class="mt-5 grid gap-4 sm:grid-cols-2">
+                                <div class="mt-3 grid gap-3 sm:grid-cols-2">
                                     <label class="block text-sm font-semibold text-slate-700">
                                         Dibuka
                                         <input
                                             type="datetime-local"
                                             :value="toLocalDateTime(form.settings.schedule.opensAt)"
-                                            class="mt-1 h-11 w-full rounded border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500"
+                                            class="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500"
                                             @change="setSchedule('opensAt', ($event.target as HTMLInputElement).value)"
                                         />
                                     </label>
@@ -5149,7 +4991,7 @@ watch(
                                         <input
                                             type="datetime-local"
                                             :value="toLocalDateTime(form.settings.schedule.closesAt)"
-                                            class="mt-1 h-11 w-full rounded border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500"
+                                            class="mt-1 h-11 w-full rounded-xl border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500"
                                             @change="setSchedule('closesAt', ($event.target as HTMLInputElement).value)"
                                         />
                                     </label>
@@ -5159,93 +5001,150 @@ watch(
                                     {{ scheduleSummary }}
                                     <button type="button" class="ml-1 font-bold text-indigo-600 hover:underline" @click="clearSchedule">Hapus jadwal</button>
                                 </p>
-                                <p v-else class="mt-2 text-sm text-slate-500">Tanpa jadwal: ujian dapat dimulai kapan saja selama diterbitkan.</p>
+                                <p v-else class="mt-2 text-sm text-slate-500">Tanpa jadwal: ujian bisa dimulai kapan saja selama diterbitkan.</p>
                             </div>
-                        </div>
-                    </section>
 
-                    <section class="rounded-xl border border-slate-300 bg-white shadow-sm">
-                        <div class="px-5 py-6 sm:px-7 sm:py-7">
-                            <h2 class="text-xl font-normal text-slate-950 sm:text-2xl">Bawaan</h2>
-                            <div class="mt-7 border-t border-slate-200"></div>
-
-                            <section class="py-8 sm:px-11 sm:py-12">
+                            <div class="flex flex-col gap-3 rounded-2xl bg-slate-50 p-4 text-sm text-slate-600 sm:flex-row sm:items-center sm:justify-between">
+                                <span>
+                                    Kunci saat siswa pindah tab:
+                                    <b :class="form.settings.lockOnBlur ? 'text-emerald-700' : 'text-slate-800'">{{ form.settings.lockOnBlur ? 'aktif' : 'mati' }}</b>.
+                                    Diatur di tab Keamanan, bersama daftar siswa yang terkunci.
+                                </span>
                                 <button
                                     type="button"
-                                    class="flex w-full items-start justify-between gap-5 text-left"
-                                    @click="isQuestionDefaultsOpen = !isQuestionDefaultsOpen"
+                                    class="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                                    @click="activeTab = 'keamanan'"
                                 >
-                                    <span>
-                                        <span class="block text-base font-normal text-slate-950 sm:text-xl">Bawaan soal baru</span>
-                                        <span class="mt-1 block text-sm text-slate-600 sm:mt-2 sm:text-lg"
-                                            >Berlaku untuk soal yang ditambahkan ke ujian ini</span
-                                        >
-                                    </span>
-                                    <ChevronDown
-                                        :class="['mt-2 h-6 w-6 shrink-0 transition-transform', isQuestionDefaultsOpen ? 'rotate-180' : '']"
-                                    />
+                                    Buka tab Keamanan
                                 </button>
+                            </div>
+                        </SettingsSection>
 
-                                <div v-if="isQuestionDefaultsOpen" class="mt-8 space-y-8 sm:mt-10 sm:pl-11">
-                                    <div v-if="form.settings.isQuiz" class="flex items-center justify-between gap-4 sm:gap-8">
-                                        <span class="block text-base font-normal text-slate-950 sm:text-xl">Soal baru wajib dijawab</span>
-                                        <button
-                                            type="button"
-                                            :class="[
-                                                'relative h-5 w-11 shrink-0 rounded-full transition',
-                                                form.settings.defaultQuestionRequired ? 'bg-indigo-500' : 'bg-slate-300',
-                                            ]"
-                                            @click="toggleSetting('defaultQuestionRequired')"
-                                        >
-                                            <span
-                                                :class="[
-                                                    'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
-                                                    form.settings.defaultQuestionRequired ? 'left-5' : '-left-1',
-                                                ]"
-                                            ></span>
-                                        </button>
-                                    </div>
+                        <!-- Tampilan: how the questions are shown, and the finish screen -->
+                        <SettingsSection
+                            v-model:open="isQuestionDisplaySettingsOpen"
+                            title="Tampilan"
+                            :summary="questionDisplaySummary"
+                            :icon="LayoutList"
+                            data-testid="display-settings"
+                        >
+                            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-8">
+                                <span class="min-w-0">
+                                    <label for="setting-questions-per-page" class="block text-base text-slate-950">Soal per halaman</label>
+                                    <span class="mt-0.5 block text-sm text-slate-500">Berapa butir soal yang tampil di satu halaman.</span>
+                                </span>
+                                <select
+                                    id="setting-questions-per-page"
+                                    v-model="form.settings.questionsPerPage"
+                                    class="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 sm:w-auto"
+                                    @change="markSettingsChanged"
+                                >
+                                    <option value="all">Semua soal (1 halaman)</option>
+                                    <option v-for="count in 10" :key="count" :value="String(count)">{{ count }} soal per halaman</option>
+                                </select>
+                            </div>
+                            <SettingSwitch
+                                :model-value="Boolean(form.settings.shuffleQuestions)"
+                                label="Acak urutan soal"
+                                @update:model-value="toggleSetting('shuffleQuestions')"
+                            />
+                            <SettingSwitch
+                                :model-value="Boolean(form.settings.shuffleOptions)"
+                                label="Acak urutan pilihan jawaban"
+                                hint="Urutan A–E berbeda tiap siswa. Pilihan seperti “Semua jawaban benar” membuat soal itu tidak diacak."
+                                @update:model-value="toggleSetting('shuffleOptions')"
+                            />
+                            <QuestionDrawSettings
+                                :draw="form.settings.questionDraw"
+                                :question-ids="answerableQuestions.map((question: Question) => question.id)"
+                                :difficulties="questionDifficulties"
+                                @update:draw="
+                                    form.settings.questionDraw = $event;
+                                    markSettingsChanged();
+                                "
+                            />
+                            <SettingSwitch
+                                :model-value="Boolean(form.settings.showProgress)"
+                                label="Bilah kemajuan"
+                                hint="Menunjukkan seberapa jauh siswa sudah mengerjakan."
+                                @update:model-value="toggleSetting('showProgress')"
+                            />
 
-                                    <div class="flex items-center justify-between gap-4 sm:gap-8">
-                                        <span>
-                                            <span class="block text-base font-normal text-slate-950 sm:text-xl">Poin bawaan soal</span>
-                                            <span class="mt-1 block text-sm text-slate-600 sm:text-lg">Dipakai saat menambah soal baru.</span>
-                                        </span>
-                                        <div class="flex shrink-0 items-center gap-2">
-                                            <input
-                                                v-model.number="form.settings.defaultQuestionPoints"
-                                                type="number"
-                                                min="0"
-                                                max="1000"
-                                                class="h-11 w-20 rounded border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500 sm:h-12 sm:w-28 sm:px-4 sm:text-lg"
-                                                @change="markSettingsChanged"
-                                            />
-                                            <span class="text-sm text-slate-600 sm:text-lg">poin</span>
-                                        </div>
-                                    </div>
+                            <div class="border-t border-slate-200 pt-5">
+                                <label for="setting-confirmation-message" class="block text-base text-slate-950">Pesan setelah mengirim</label>
+                                <input
+                                    id="setting-confirmation-message"
+                                    v-model="form.settings.confirmationMessage"
+                                    type="text"
+                                    maxlength="500"
+                                    class="mt-2 h-11 w-full rounded-xl border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500"
+                                    @input="markSettingsChanged"
+                                />
+                            </div>
+                            <SettingSwitch
+                                :model-value="Boolean(form.settings.showMadeWith)"
+                                :label="`Tampilkan “Dibuat dengan ${BRAND_NAME}”`"
+                                hint="Satu baris kecil di bawah layar selesai."
+                                @update:model-value="toggleSetting('showMadeWith')"
+                            />
+                        </SettingsSection>
 
-                                    <div class="flex items-center justify-between gap-4 sm:gap-8">
-                                        <span>
-                                            <span class="block text-base font-normal text-slate-950 sm:text-xl">Batas ukuran berkas</span>
-                                            <span class="mt-1 block text-sm text-slate-600 sm:text-lg"
-                                                >Untuk gambar/video di editor dan berkas jawaban siswa (soal Unggah berkas).</span
-                                            >
-                                        </span>
-                                        <div class="flex shrink-0 items-center gap-2">
-                                            <input
-                                                v-model.number="form.settings.maxUploadSize"
-                                                type="number"
-                                                min="1"
-                                                max="40"
-                                                class="h-11 w-20 rounded border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500 sm:h-12 sm:w-28 sm:px-4 sm:text-lg"
-                                                @change="markSettingsChanged"
-                                            />
-                                            <span class="text-sm text-slate-600 sm:text-lg">MB</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            </section>
-                        </div>
+                        <!-- Lanjutan: defaults for new questions and rarely changed options -->
+                        <SettingsSection
+                            v-model:open="isAdvancedSettingsOpen"
+                            title="Lanjutan"
+                            :summary="advancedSummary"
+                            :icon="SlidersHorizontal"
+                            data-testid="advanced-settings"
+                        >
+                            <SettingSwitch
+                                v-if="form.settings.isQuiz"
+                                :model-value="Boolean(form.settings.defaultQuestionRequired)"
+                                label="Soal baru wajib dijawab"
+                                @update:model-value="toggleSetting('defaultQuestionRequired')"
+                            />
+                            <div class="flex items-center justify-between gap-4 sm:gap-8">
+                                <span class="min-w-0">
+                                    <label for="setting-default-points" class="block text-base text-slate-950">Poin bawaan soal baru</label>
+                                </span>
+                                <span class="flex shrink-0 items-center gap-2">
+                                    <input
+                                        id="setting-default-points"
+                                        v-model.number="form.settings.defaultQuestionPoints"
+                                        type="number"
+                                        min="0"
+                                        max="1000"
+                                        class="h-11 w-20 rounded-xl border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500 sm:w-24"
+                                        @change="markSettingsChanged"
+                                    />
+                                    <span class="text-sm text-slate-600">poin</span>
+                                </span>
+                            </div>
+                            <div class="flex items-center justify-between gap-4 sm:gap-8">
+                                <span class="min-w-0">
+                                    <label for="setting-max-upload" class="block text-base text-slate-950">Batas ukuran berkas</label>
+                                    <span class="mt-0.5 block text-sm text-slate-500">Gambar/video di editor dan berkas jawaban siswa.</span>
+                                </span>
+                                <span class="flex shrink-0 items-center gap-2">
+                                    <input
+                                        id="setting-max-upload"
+                                        v-model.number="form.settings.maxUploadSize"
+                                        type="number"
+                                        min="1"
+                                        max="40"
+                                        class="h-11 w-20 rounded-xl border border-slate-300 px-3 text-base focus:border-indigo-500 focus:ring-indigo-500 sm:w-24"
+                                        @change="markSettingsChanged"
+                                    />
+                                    <span class="text-sm text-slate-600">MB</span>
+                                </span>
+                            </div>
+                            <SettingSwitch
+                                :model-value="Boolean(form.settings.disableRespondentAutosave)"
+                                label="Matikan simpan otomatis jawaban siswa"
+                                hint="Tidak disarankan: jawaban yang belum dikirim bisa hilang bila koneksi atau perangkat bermasalah."
+                                @update:model-value="toggleSetting('disableRespondentAutosave')"
+                            />
+                        </SettingsSection>
                     </section>
                 </template>
 
@@ -5968,29 +5867,128 @@ Jawaban: A, C</pre
             </section>
         </div>
 
-        <div v-if="showPublishIdentity" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-            <section role="dialog" aria-modal="true" aria-labelledby="publish-identity-title" class="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-                <h2 id="publish-identity-title" class="text-xl font-black text-slate-900">Publikasikan untuk Publik</h2>
-                <p class="mt-1.5 text-sm text-slate-500">
-                    Siapa pun yang punya tautan dapat mengerjakan formulir ini tanpa akun. Pilih data yang wajib diisi peserta di layar konfirmasi
-                    sebelum mulai.
+        <div v-if="showPublishAudience" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
+            <section
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="publish-audience-title"
+                class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+                data-testid="publish-audience-dialog"
+            >
+                <h2 id="publish-audience-title" class="text-xl font-black text-slate-900">Terbitkan ujian untuk siapa?</h2>
+                <p class="mt-1.5 text-sm text-slate-500">Periksa peserta sebelum ujian bisa dibuka siswa. Bisa diubah lagi di Pengaturan → Peserta.</p>
+
+                <p v-if="publishAudienceError" class="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-800" role="alert">
+                    {{ publishAudienceError }}
                 </p>
-                <IdentityFieldsChecklist v-model="publishIdentityChoice" class="mt-5" />
-                <p class="mt-3 text-xs text-slate-400">Siswa yang masuk dengan akun tidak perlu mengisi: data diambil dari akunnya.</p>
+
+                <p v-if="participantCount > 0" class="mt-5 rounded-2xl border border-rose-200 bg-rose-50/60 p-4 text-sm text-rose-900">
+                    Khusus untuk <b>{{ participantCount }} siswa terpilih</b> ujian {{ followUp?.kind === 'remedial' ? 'remedial' : 'pengayaan' }} ini. Mereka masuk
+                    dengan akunnya.
+                </p>
+                <template v-else>
+                    <div class="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Peserta ujian">
+                        <label
+                            class="flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition"
+                            :class="publishAudience === 'public' ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-500/20' : 'border-slate-200 hover:bg-slate-50'"
+                        >
+                            <input
+                                v-model="publishAudience"
+                                type="radio"
+                                name="publish_audience"
+                                value="public"
+                                class="mt-1 text-indigo-600 focus:ring-indigo-500"
+                                data-testid="publish-audience-public"
+                            />
+                            <span>
+                                <span class="block text-base font-bold text-slate-900">Umum</span>
+                                <span class="text-sm text-slate-500">Semua siswa, juga peserta tamu yang punya tautan.</span>
+                            </span>
+                        </label>
+                        <label
+                            class="flex cursor-pointer items-start gap-3 rounded-2xl border p-4 transition"
+                            :class="publishAudience === 'cohorts' ? 'border-indigo-600 bg-indigo-50/50 ring-2 ring-indigo-500/20' : 'border-slate-200 hover:bg-slate-50'"
+                        >
+                            <input
+                                v-model="publishAudience"
+                                type="radio"
+                                name="publish_audience"
+                                value="cohorts"
+                                class="mt-1 text-indigo-600 focus:ring-indigo-500"
+                                data-testid="publish-audience-cohorts"
+                            />
+                            <span>
+                                <span class="block text-base font-bold text-slate-900">Kelompok tertentu</span>
+                                <span class="text-sm text-slate-500">Hanya anggota kelompok yang dipilih.</span>
+                            </span>
+                        </label>
+                    </div>
+
+                    <div v-if="publishAudience === 'public'" class="mt-5 space-y-4">
+                        <SettingSwitch
+                            v-model="publishListed"
+                            label="Tampilkan di Beranda siswa"
+                            :hint="publishListed ? 'Siswa melihatnya di daftar ujian Beranda.' : 'Hanya bisa dibuka lewat tautan.'"
+                        />
+                        <div>
+                            <p class="text-sm font-bold text-slate-900">Data yang diisi peserta tamu sebelum mulai</p>
+                            <IdentityFieldsChecklist v-model="publishIdentityChoice" class="mt-2" />
+                            <p class="mt-2 text-xs text-slate-400">Siswa yang masuk dengan akun tidak perlu mengisi: data diambil dari akunnya.</p>
+                        </div>
+                    </div>
+
+                    <div v-if="publishAudience === 'cohorts'" class="mt-5 space-y-2.5">
+                        <p class="text-sm font-bold text-slate-900">Kelompok yang boleh mengerjakan</p>
+                        <div v-if="props.quizForm?.availableCohorts?.length" class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <button
+                                v-for="c in props.quizForm.availableCohorts"
+                                :key="c.id"
+                                type="button"
+                                role="checkbox"
+                                :aria-checked="publishCohortIds.includes(c.id)"
+                                class="flex items-center gap-2.5 rounded-xl border p-3 text-left text-sm font-bold transition"
+                                :class="
+                                    publishCohortIds.includes(c.id)
+                                        ? 'border-emerald-500 bg-emerald-50/50 text-emerald-900 ring-2 ring-emerald-500/20'
+                                        : 'border-slate-200 text-slate-800 hover:bg-slate-50'
+                                "
+                                @click="togglePublishCohort(c.id)"
+                            >
+                                <span
+                                    class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border"
+                                    :class="publishCohortIds.includes(c.id) ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 bg-white'"
+                                >
+                                    <Check v-if="publishCohortIds.includes(c.id)" class="h-3.5 w-3.5 stroke-[3]" />
+                                </span>
+                                <span class="truncate">{{ c.name }}</span>
+                            </button>
+                        </div>
+                        <p v-else class="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                            Belum ada kelompok.
+                            <Link :href="route('cohorts.index')" class="font-bold underline">Buat kelompok dulu</Link>
+                            atau terbitkan untuk Umum.
+                        </p>
+                    </div>
+                </template>
+
+                <p v-if="publishBlocker" class="mt-4 text-sm font-semibold text-amber-700">{{ publishBlocker }}</p>
+
                 <div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                     <button
                         type="button"
                         class="rounded-xl px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100"
-                        @click="showPublishIdentity = false"
+                        @click="showPublishAudience = false"
                     >
                         Batal
                     </button>
                     <button
                         type="button"
-                        class="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700"
+                        class="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                        :disabled="Boolean(publishBlocker)"
+                        data-testid="publish-confirm"
                         @click="confirmPublish"
                     >
-                        Publikasikan
+                        Terbitkan
                     </button>
                 </div>
             </section>

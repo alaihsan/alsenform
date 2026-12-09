@@ -196,7 +196,11 @@ class Remedial
                 )),
                 // The rules of the exam (time, lock, add-ons), without a draw meant for its questions
                 // and without its schedule: a follow-up made after the exam closed must not be closed too.
-                'settings' => Arr::except(is_array($exam->settings) ? $exam->settings : [], ['questionDraw', 'schedule']),
+                // Who it is for is its chosen students, or else still to be chosen (it has no cohorts).
+                'settings' => [
+                    ...Arr::except(is_array($exam->settings) ? $exam->settings : [], ['questionDraw', 'schedule', 'audience']),
+                    'audience' => null,
+                ],
             ]);
 
             if ($restricted) {

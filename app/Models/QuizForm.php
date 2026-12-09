@@ -39,6 +39,14 @@ class QuizForm extends Model
 
     public const FOLLOW_UP_ENRICHMENT = 'pengayaan';
 
+    /**
+     * Who an exam is for (settings.audience): every student, or the students of its cohorts.
+     * A new exam has none until the teacher chooses; older exams without the key go by their cohorts.
+     */
+    public const AUDIENCE_PUBLIC = 'public';
+
+    public const AUDIENCE_COHORTS = 'cohorts';
+
     protected $fillable = [
         'user_id',
         'follow_up_of_id',
@@ -245,7 +253,8 @@ class QuizForm extends Model
 
     /**
      * The settings of a new exam: the defaults the teacher saved in their profile (shuffling,
-     * the tab-switch lock, the duration) on top of the general ones.
+     * the tab-switch lock, the duration) on top of the general ones. Who it is for is left to
+     * be chosen, so it is never published to everyone, or to a class, by default.
      *
      * @return array<string, mixed>
      */
@@ -253,6 +262,7 @@ class QuizForm extends Model
     {
         $preferences = is_array($teacher->quiz_preferences) ? $teacher->quiz_preferences : [];
         $settings = [
+            'audience' => null,
             'collectEmail' => false,
             'showProgress' => true,
             'shuffleQuestions' => (bool) ($preferences['default_shuffle_questions'] ?? false),
