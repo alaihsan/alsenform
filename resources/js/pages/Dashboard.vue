@@ -146,6 +146,8 @@ const moveTarget = ref<number | 'none' | 'new' | null>(null);
 const newFolderName = ref('');
 const newFolderField = ref<HTMLInputElement | null>(null);
 const isMovingForm = ref(false);
+const moveError = ref('');
+const moveDialog = ref<HTMLElement | null>(null);
 const formDeleteMode = ref<FormDeleteMode | null>(null);
 const selectedForm = ref<RecentForm | null>(null);
 const formDeleteConfirmation = ref('');
@@ -157,6 +159,8 @@ const isRenamingForm = ref(false);
 const formRenameField = ref<HTMLInputElement | null>(null);
 const normalizedSearchQuery = computed(() => searchQuery.value.trim().toLowerCase());
 const folders = computed(() => props.folders);
+/** A colleague's exam shared with you keeps its owner's folder, which is not one of yours to open. */
+const ownFolderIds = computed(() => new Set(folders.value.map((folder) => folder.id)));
 const filteredRecentForms = computed(() => {
     const filtered = props.recentForms.filter((form) => {
         const matchesSearch =
@@ -432,12 +436,23 @@ function openMoveDialog(form: RecentForm): void {
     formToMove.value = form;
     moveTarget.value = null;
     newFolderName.value = '';
+    moveError.value = '';
+    // The keyboard starts on the first folder it can pick, so Escape and the arrows work at once.
+    nextTick(() => {
+        const dialog = moveDialog.value;
+        (dialog?.querySelector<HTMLElement>('[role="radio"]:not([disabled])') ?? dialog?.querySelector<HTMLElement>('form button'))?.focus();
+    });
 }
 
 function closeMoveDialog(): void {
+    const movedFormId = formToMove.value?.id;
+
     formToMove.value = null;
     moveTarget.value = null;
     newFolderName.value = '';
+    moveError.value = '';
+    // Back on the ⋮ the dialog came from, when the card is still on the page.
+    nextTick(() => document.querySelector<HTMLElement>(`[data-form-menu-trigger="${movedFormId}"]`)?.focus());
 }
 
 function chooseNewFolder(): void {
@@ -458,11 +473,21 @@ function submitMoveDialog(): void {
         target === 'new' ? newFolderName.value.trim() : target === 'none' ? null : (folders.value.find((folder) => folder.id === target)?.name ?? null);
 
     isMovingForm.value = true;
+    moveError.value = '';
     router.patch(form.moveFolderUrl, target === 'new' ? { folder: folderName } : { folder_id: target === 'none' ? null : target }, {
         preserveScroll: true,
         onSuccess: () => {
-            closeMoveDialog();
+            // A dialog opened for another form while this one was on its way stays open.
+            if (formToMove.value?.id === form.id) {
+                closeMoveDialog();
+            }
             showToast(folderName ? `Dipindahkan ke ${folderName}` : 'Dikeluarkan dari folder');
+        },
+        onError: (errors) => {
+            // Most likely the folder was deleted in another tab: say so and show the folders as they are now.
+            moveError.value = Object.values(errors)[0] ?? 'Formulir belum bisa dipindahkan. Coba lagi.';
+            moveTarget.value = null;
+            router.reload({ only: ['folders'] });
         },
         onFinish: () => {
             isMovingForm.value = false;
@@ -1765,7 +1790,7 @@ function closeDonationModal(): void {
 
                             <!-- Teacher, on Beranda: the folder the form is in, a click away. -->
                             <button
-                                v-if="!isStudent && form.folderId && !form.isTrashed && !activeFolderFilter"
+                                v-if="!isStudent && form.folderId && ownFolderIds.has(form.folderId) && !form.isTrashed && !activeFolderFilter"
                                 type="button"
                                 class="mt-1 inline-flex max-w-full items-center gap-1 rounded text-[11px] font-medium text-slate-500 hover:text-emerald-700"
                                 :title="`Buka folder ${form.folder}`"
@@ -1854,6 +1879,7 @@ function closeDonationModal(): void {
                                             type="button"
                                             aria-label="Opsi formulir"
                                             data-testid="form-menu-button"
+                                            :data-form-menu-trigger="form.id"
                                             class="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 data-[state=open]:bg-slate-100 data-[state=open]:text-slate-900"
                                         >
                                             <MoreVertical class="h-5 w-5" />
@@ -2068,7 +2094,13 @@ function closeDonationModal(): void {
             @click.self="closeMoveDialog"
             @keydown.esc="closeMoveDialog"
         >
-            <section class="flex max-h-[85vh] w-full max-w-sm flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl" role="dialog" aria-labelledby="move-folder-title">
+            <section
+                ref="moveDialog"
+                class="flex max-h-[85vh] w-full max-w-sm flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="move-folder-title"
+            >
                 <div class="flex items-start justify-between gap-4 px-5 pb-3 pt-5">
                     <div class="min-w-0">
                         <h2 id="move-folder-title" class="text-lg font-semibold text-slate-900">Pindahkan ke folder</h2>
@@ -2147,6 +2179,7 @@ function closeDonationModal(): void {
                         </button>
                     </div>
 
+                    <p v-if="moveError" class="px-5 pt-3 text-sm font-medium text-rose-600" role="alert" data-testid="move-folder-error">{{ moveError }}</p>
                     <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
                         <button type="button" class="rounded-full px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100" @click="closeMoveDialog">
                             Batal

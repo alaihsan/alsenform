@@ -4,8 +4,12 @@ import MediaLightboxModal from '@/components/MediaLightboxModal.vue';
 import RichContent from '@/components/RichContent.vue';
 import {
     addonGuide,
+    arabicShortcuts,
     articleText,
+    mathExamples,
     readingMinutes,
+    scoreFormula,
+    scoreNotes,
     studentArticles,
     studentCategories,
     teacherArticles,
@@ -85,7 +89,8 @@ const toneOf = (article: GuideArticle) => toneByGroup[groupOf(article)?.id ?? 'm
 
 /* ---- The article being read: ?topic=<id> ---- */
 
-const requestedTopic = computed<string | null>(() => new URLSearchParams(page.url.split('?')[1] ?? '').get('topic'));
+// Read as a URL: a reload of /help?topic=folders#bagian-1 keeps the #bagian-1 in page.url.
+const requestedTopic = computed<string | null>(() => new URL(page.url, 'http://localhost').searchParams.get('topic'));
 const activeArticle = computed<GuideArticle | null>(() => articles.value.find((article) => article.id === requestedTopic.value) ?? null);
 const activeIndex = computed<number>(() => (activeArticle.value ? articles.value.indexOf(activeArticle.value) : -1));
 const previousArticle = computed<GuideArticle | null>(() => (activeIndex.value > 0 ? articles.value[activeIndex.value - 1] : null));
@@ -268,31 +273,6 @@ GuideText.props = { text: { type: String, required: true } };
 
 const zoomedImage = ref<GuideImage | null>(null);
 const zoomedMedia = computed(() => (zoomedImage.value ? { url: zoomedImage.value.src, type: 'image' as const, caption: zoomedImage.value.caption } : null));
-
-/* ---- Widgets ---- */
-
-const mathExamples: { label: string; code: string }[] = [
-    { label: 'Pecahan', code: '$\\frac{a}{b}$' },
-    { label: 'Akar', code: '$\\sqrt{x^2 + y^2}$' },
-    { label: 'Pangkat & indeks bawah', code: '$x^2 + y_1$' },
-    { label: 'Kali & bagi', code: '$5 \\times 4 \\div 2$' },
-    { label: 'Integral', code: '$\\int_{0}^{\\infty} f(x)\\,dx$' },
-    { label: 'Reaksi kimia', code: '$\\ce{2H2 + O2 -> 2H2O}$' },
-    { label: 'Kesetimbangan & ion', code: '$\\ce{NH3 + H2O <=> NH4+ + OH-}$' },
-    { label: 'Besaran dengan satuan', code: '$g = 9{,}8\\ \\mathrm{m/s^{2}}$' },
-];
-
-const arabicShortcuts: { name: string; mark: string; keys: string }[] = [
-    { name: 'Fathah', mark: 'ـَ', keys: 'Shift + Q' },
-    { name: 'Kasrah', mark: 'ـِ', keys: 'Shift + A' },
-    { name: 'Dhommah', mark: 'ـُ', keys: 'Shift + E' },
-    { name: 'Sukun', mark: 'ـْ', keys: 'Shift + X' },
-    { name: 'Tasydid', mark: 'ـّ', keys: 'Shift + ~' },
-    { name: 'Fathatain', mark: 'ـً', keys: 'Shift + W' },
-    { name: 'Kasratain', mark: 'ـٍ', keys: 'Shift + S' },
-    { name: 'Dhommatain', mark: 'ـٌ', keys: 'Shift + R' },
-    { name: 'Kurung ayat', mark: '﴿ ﴾', keys: 'Salin dari contoh di atas' },
-];
 </script>
 
 <template>
@@ -611,14 +591,10 @@ const arabicShortcuts: { name: string; mark: string; keys: string }[] = [
                             <!-- Widgets -->
                             <div v-if="block.widget === 'score-formula'" class="mt-4 rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4 sm:p-5">
                                 <p class="rounded-xl bg-white px-4 py-3 text-center font-mono text-sm font-bold text-indigo-700 shadow-sm">
-                                    Nilai = poin diperoleh ÷ total poin soal yang dinilai × 100
+                                    {{ scoreFormula }}
                                 </p>
                                 <ul class="mt-4 space-y-2 text-sm leading-6 text-slate-700">
-                                    <li>Contoh: 20 soal masing-masing 1 poin, 15 benar → nilai <strong>75</strong>.</li>
-                                    <li>Poin tiap soal bisa diganti. Poin bawaan untuk soal baru diatur di Pengaturan › Lanjutan.</li>
-                                    <li>Uraian, unggah berkas dan jawaban suara dinilai guru. Sebelum dinilai, nilai siswa ditandai "sementara".</li>
-                                    <li>Soal tanpa kunci (misalnya survei) tidak ikut dihitung.</li>
-                                    <li>Kunci yang diperbaiki langsung memperbarui nilai semua siswa.</li>
+                                    <li v-for="note in scoreNotes" :key="note"><GuideText :text="note" /></li>
                                 </ul>
                             </div>
 

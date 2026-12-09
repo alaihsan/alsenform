@@ -94,7 +94,7 @@ test('the exam start confirmation scrolls inside a wider box that keeps a space 
         ->and($quiz)->toContain("isInterview.value ? 'Mulai Wawancara' : 'Kerjakan Sekarang'");
 });
 
-test('folders sit above the forms like in a file manager, and a form is moved by picking a folder', function () {
+test('the Beranda shows folders above the forms and a move dialog that lists the folders to pick', function () {
     $dashboard = File::get(resource_path('js/pages/Dashboard.vue'));
     $folders = str($dashboard)->after('data-testid="folder-list"')->before('data-testid="folder-breadcrumb"')->toString();
     $moveDialog = str($dashboard)->after('data-testid="move-folder-modal"')->before('v-if="formToRename"')->toString();
@@ -104,10 +104,13 @@ test('folders sit above the forms like in a file manager, and a form is moved by
         ->and($dashboard)->not->toContain('aria-label="Saring folder"', 'aria-label="Kembali ke semua folder"')
         // Inside a folder: the way back, and the folder's own ⋮; an empty folder says how to fill it.
         ->and($dashboard)->toContain('data-testid="folder-breadcrumb"', 'Semua formulir', 'data-testid="folder-empty"', 'Folder ini masih kosong')
-        // On Beranda each card names its folder, a click away.
-        ->and($dashboard)->toContain('data-testid="form-folder"')
+        // On Beranda each card names its folder, a click away, unless the folder is a colleague's.
+        ->and($dashboard)->toContain('data-testid="form-folder"', 'ownFolderIds.has(form.folderId)')
         // Pindahkan ke folder: a list of folders, "Tanpa folder" and a new folder; never a prompt to type a name in.
         ->and($moveDialog)->toContain('role="radiogroup"', 'Tanpa folder', 'Folder baru', 'Folder saat ini', 'submitMoveDialog')
+        // The keyboard lands in the dialog and goes back to the ⋮; a refused move says why.
+        ->and($moveDialog)->toContain('ref="moveDialog"', 'aria-modal="true"', 'data-testid="move-folder-error"')
+        ->and($dashboard)->toContain(':data-form-menu-trigger="form.id"', "router.reload({ only: ['folders'] })")
         ->and($dashboard)->not->toContain('window.prompt')
         // Deleting a folder says its forms stay, without typing its name to confirm.
         ->and($dashboard)->toContain('tidak ikut terhapus')->not->toContain('folderDeleteConfirmation');

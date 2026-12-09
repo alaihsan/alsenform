@@ -31,4 +31,15 @@ class MoveQuizFormToFolderRequest extends FormRequest
             'folder' => ['nullable', 'string', 'max:80'],
         ];
     }
+
+    /**
+     * @return array{'folder_id.exists': string, 'folder.max': string}
+     */
+    public function messages(): array
+    {
+        return [
+            'folder_id.exists' => 'Folder tujuan sudah tidak ada. Pilih folder lain.',
+            'folder.max' => 'Nama folder paling panjang 80 karakter.',
+        ];
+    }
 }

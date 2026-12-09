@@ -41,6 +41,10 @@ test('every article has its own id and links only to articles and pages that exi
     expect($actions[1])->not->toBeEmpty();
     collect($actions[1])->each(fn (string $name) => expect(Route::has($name))->toBeTrue("Route {$name} does not exist"));
 
+    // The search also reads the tables of the math and Arabic articles and the score formula.
+    expect($source)->toContain("block.widget === 'katex-table'", "block.widget === 'arabic-shortcuts'", "block.widget === 'score-formula'")
+        ->and($source)->toContain("name: 'Fathah'", "label: 'Integral'");
+
     // The Word import button in the editor opens its article.
     expect(File::get(resource_path('js/pages/FormEditor.vue')))->toContain("route('help', { topic: 'docx-import' })");
 });
@@ -74,7 +78,8 @@ test('the guide page has a search box, cards per category and an article page re
         ->toContain('data-testid="guide-no-results"')
         ->toContain('data-testid="guide-card"')
         ->toContain('data-testid="guide-article"')
-        ->toContain("get('topic')")
+        // ?topic is read from the URL without its #fragment.
+        ->toContain("new URL(page.url, 'http://localhost').searchParams.get('topic')")
         ->toContain("route('help', { topic: article.id })")
         ->toContain('Di artikel ini')
         ->toContain('Baca juga')

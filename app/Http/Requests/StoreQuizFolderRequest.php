@@ -34,7 +34,7 @@ class StoreQuizFolderRequest extends FormRequest
     }
 
     /**
-     * @return array<string, string>
+     * @return array{'name.required': string, 'name.max': string, 'name.unique': string}
      */
     public function messages(): array
     {

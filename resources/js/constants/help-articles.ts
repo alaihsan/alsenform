@@ -290,7 +290,7 @@ export const teacherArticles: GuideArticle[] = [
     {
         id: 'preview-exam',
         title: 'Mencoba ujian lewat pratinjau',
-        summary: 'Lihat dan kerjakan ujian persis seperti siswa, tanpa jawaban Anda tercampur dengan jawaban siswa.',
+        summary: 'Lihat dan kerjakan ujian persis seperti siswa. Selama tidak menekan Kirim Jawaban, jawaban Anda tidak tercatat.',
         category: 'mulai',
         icon: Eye,
         cover: '/images/panduan/pratinjau.webp',
@@ -1067,6 +1067,41 @@ export const studentArticles: GuideArticle[] = [
 ];
 
 /** The add-ons, as the Add-on page names them (App\Support\Addon). */
+/** The examples in "Menulis rumus Matematika & IPA". */
+export const mathExamples: { label: string; code: string }[] = [
+    { label: 'Pecahan', code: '$\\frac{a}{b}$' },
+    { label: 'Akar', code: '$\\sqrt{x^2 + y^2}$' },
+    { label: 'Pangkat & indeks bawah', code: '$x^2 + y_1$' },
+    { label: 'Kali & bagi', code: '$5 \\times 4 \\div 2$' },
+    { label: 'Integral', code: '$\\int_{0}^{\\infty} f(x)\\,dx$' },
+    { label: 'Reaksi kimia', code: '$\\ce{2H2 + O2 -> 2H2O}$' },
+    { label: 'Kesetimbangan & ion', code: '$\\ce{NH3 + H2O <=> NH4+ + OH-}$' },
+    { label: 'Besaran dengan satuan', code: '$g = 9{,}8\\ \\mathrm{m/s^{2}}$' },
+];
+
+/** The harakat keys of the Windows Arabic keyboard, in "Menulis Bahasa Arab & ayat Al-Qur'an". */
+export const arabicShortcuts: { name: string; mark: string; keys: string }[] = [
+    { name: 'Fathah', mark: 'ـَ', keys: 'Shift + Q' },
+    { name: 'Kasrah', mark: 'ـِ', keys: 'Shift + A' },
+    { name: 'Dhommah', mark: 'ـُ', keys: 'Shift + E' },
+    { name: 'Sukun', mark: 'ـْ', keys: 'Shift + X' },
+    { name: 'Tasydid', mark: 'ـّ', keys: 'Shift + ~' },
+    { name: 'Fathatain', mark: 'ـً', keys: 'Shift + W' },
+    { name: 'Kasratain', mark: 'ـٍ', keys: 'Shift + S' },
+    { name: 'Dhommatain', mark: 'ـٌ', keys: 'Shift + R' },
+    { name: 'Kurung ayat', mark: '﴿ ﴾', keys: 'Salin dari contoh di atas' },
+];
+
+/** How the score is worked out, under the formula in "Editor soal dan tipe pertanyaan". */
+export const scoreFormula = 'Nilai = poin diperoleh ÷ total poin soal yang dinilai × 100';
+export const scoreNotes: string[] = [
+    'Contoh: 20 soal masing-masing 1 poin, 15 benar → nilai **75**.',
+    'Poin tiap soal bisa diganti. Poin bawaan untuk soal baru diatur di Pengaturan › Lanjutan.',
+    'Uraian, unggah berkas dan jawaban suara dinilai guru. Sebelum dinilai, nilai siswa ditandai "sementara".',
+    'Soal tanpa kunci (misalnya survei) tidak ikut dihitung.',
+    'Kunci yang diperbaiki langsung memperbarui nilai semua siswa.',
+];
+
 export const addonGuide: { name: string; text: string }[] = [
     { name: 'Analisis Butir Soal', text: 'Tingkat kesukaran, daya pembeda dan pengecoh tiap soal, dengan saran Dipakai, Revisi atau Ganti.' },
     { name: 'Token Ujian', text: 'Siswa baru bisa mulai setelah mengetik token 6 huruf dari pengawas; token berganti setiap 15 menit.' },
@@ -1106,6 +1141,15 @@ export function articleText(article: GuideArticle): string {
         );
         if (block.widget === 'addon-list') {
             parts.push(...addonGuide.flatMap((addon) => [addon.name, addon.text]));
+        }
+        if (block.widget === 'katex-table') {
+            parts.push(...mathExamples.map((example) => example.label));
+        }
+        if (block.widget === 'arabic-shortcuts') {
+            parts.push(...arabicShortcuts.flatMap((shortcut) => [shortcut.name, shortcut.keys]));
+        }
+        if (block.widget === 'score-formula') {
+            parts.push(scoreFormula, ...scoreNotes);
         }
     }
 
