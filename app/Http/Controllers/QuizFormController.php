@@ -104,7 +104,11 @@ class QuizFormController extends Controller
             ]);
 
             if ($request->has('cohort_ids')) {
-                $current->cohorts()->sync($request->input('cohort_ids', []));
+                // Only an exam for some cohorts keeps cohorts: open to everyone, or not chosen yet, it has none.
+                $isForCohorts = ! array_key_exists('audience', $validated['settings'])
+                    || $validated['settings']['audience'] === QuizForm::AUDIENCE_COHORTS;
+
+                $current->cohorts()->sync($isForCohorts ? $request->input('cohort_ids', []) : []);
             }
 
             // Switching the tab-switch lock off releases the students it locked; their exam

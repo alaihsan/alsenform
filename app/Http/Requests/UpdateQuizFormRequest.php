@@ -11,6 +11,7 @@ use App\Support\RespondentIdentity;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 class UpdateQuizFormRequest extends FormRequest
 {
@@ -86,6 +87,8 @@ class UpdateQuizFormRequest extends FormRequest
             // Mode pewawancara: the interviewer types the score of each choice made, up to its score.
             'questions.*.scoreEntry' => ['nullable', 'boolean'],
             'settings' => ['required', 'array'],
+            // Who the exam is for; null until the teacher chooses (see after()).
+            'settings.audience' => ['nullable', 'string', Rule::in([QuizForm::AUDIENCE_PUBLIC, QuizForm::AUDIENCE_COHORTS])],
             'settings.collectEmail' => ['boolean'],
             'settings.showProgress' => ['boolean'],
             'settings.shuffleQuestions' => ['boolean'],
@@ -146,6 +149,43 @@ class UpdateQuizFormRequest extends FormRequest
             'base_version' => ['nullable', 'string', 'max:64'],
             'cohort_ids' => ['nullable', 'array'],
             'cohort_ids.*' => ['integer', 'exists:cohorts,id'],
+        ];
+    }
+
+    /**
+     * A draft is published only once it says who it is for: everyone, or at least one cohort.
+     * Pages that do not send the audience yet (opened before it existed) are not held back, and
+     * neither is a follow-up exam kept for its chosen students.
+     *
+     * @return array<int, callable(Validator): void>
+     */
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                $quizForm = $this->route('quizForm');
+                $settings = $this->input('settings');
+
+                if (! $quizForm instanceof QuizForm
+                    || $quizForm->published_at !== null
+                    || ! $this->boolean('published')
+                    || ! is_array($settings)
+                    || ! array_key_exists('audience', $settings)) {
+                    return;
+                }
+
+                if ($settings['audience'] === null && ! $quizForm->isRestrictedToParticipants()) {
+                    $validator->errors()->add('settings.audience', 'Pilih dulu untuk siapa ujian ini: Umum (semua siswa) atau Kelompok tertentu.');
+                }
+
+                $cohortIds = $this->has('cohort_ids')
+                    ? array_filter((array) $this->input('cohort_ids', []))
+                    : $quizForm->cohorts()->pluck('cohorts.id')->all();
+
+                if ($settings['audience'] === QuizForm::AUDIENCE_COHORTS && $cohortIds === []) {
+                    $validator->errors()->add('cohort_ids', 'Pilih minimal satu kelompok, atau ubah peserta menjadi Umum.');
+                }
+            },
         ];
     }
 

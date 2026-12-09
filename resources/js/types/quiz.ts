@@ -156,6 +156,8 @@ export type QuizFormPayload = {
             count: number;
             perDifficulty: { mudah: number; sedang: number; sulit: number };
         };
+        /** Who the exam is for: every student, or the students of its cohorts; null until chosen. */
+        audience?: 'public' | 'cohorts' | null;
         isQuiz?: boolean;
         /** Angket berskor: each choice carries its own score and the result is their sum, with no answer key. */
         optionScoring?: boolean;
