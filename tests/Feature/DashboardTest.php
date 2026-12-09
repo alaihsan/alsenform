@@ -202,6 +202,38 @@ test('authenticated users can create a folder', function () {
     ]);
 });
 
+test('a form is moved into a new folder made from the name typed in the move dialog', function () {
+    $user = User::factory()->create();
+    $quizForm = QuizForm::factory()->for($user)->create();
+
+    $this->actingAs($user)->patch(route('forms.folder', $quizForm), [
+        'folder' => '  Kelas 9  ',
+    ])->assertRedirect(route('dashboard'));
+
+    $folder = QuizFolder::query()->whereBelongsTo($user)->sole();
+
+    expect($folder->name)->toBe('Kelas 9')
+        ->and($quizForm->refresh()->quiz_folder_id)->toBe($folder->id)
+        ->and($quizForm->folder)->toBe('Kelas 9');
+});
+
+test('a teacher is told in Indonesian when a folder name is taken or missing', function () {
+    $user = User::factory()->create();
+    $folder = QuizFolder::factory()->for($user)->create(['name' => 'Kelas 7']);
+    QuizFolder::factory()->for($user)->create(['name' => 'Kelas 8']);
+
+    $this->actingAs($user)->post(route('folders.store'), ['name' => 'Kelas 7'])
+        ->assertSessionHasErrors(['name' => 'Folder dengan nama ini sudah ada.']);
+    $this->actingAs($user)->patch(route('folders.update', $folder), ['name' => 'Kelas 8'])
+        ->assertSessionHasErrors(['name' => 'Folder dengan nama ini sudah ada.']);
+    $this->actingAs($user)->post(route('folders.store'), ['name' => ''])
+        ->assertSessionHasErrors(['name' => 'Nama folder tidak boleh kosong.']);
+
+    // Another teacher may use the same name for their own folder.
+    $this->actingAs(User::factory()->create())->post(route('folders.store'), ['name' => 'Kelas 7'])
+        ->assertSessionHasNoErrors();
+});
+
 test('authenticated users can rename a folder', function () {
     $user = User::factory()->create();
     $folder = QuizFolder::factory()->for($user)->create([
