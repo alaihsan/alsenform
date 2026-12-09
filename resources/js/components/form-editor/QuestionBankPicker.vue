@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RichContent from '@/components/RichContent.vue';
 import { questionTypeLabel } from '@/constants/form-editor';
 import { useDebounceFn } from '@vueuse/core';
 import axios from 'axios';
@@ -289,11 +290,12 @@ onMounted(() => load(1));
                                     >Sudah ada di ujian ini</span
                                 >
                             </span>
-                            <span class="mt-1 line-clamp-2 block text-sm font-semibold text-slate-800">{{ item.title }}</span>
+                            <RichContent :content="item.title" class="mt-1 line-clamp-2 block text-sm font-semibold text-slate-800" />
                             <span v-if="item.options.length" class="mt-0.5 line-clamp-1 block text-xs text-slate-500">
-                                <template v-for="(option, index) in item.options" :key="index">
-                                    <span v-if="index > 0"> · </span>{{ String.fromCharCode(65 + index) }}. {{ option }}
-                                </template>
+                                <template v-for="(option, index) in item.options" :key="index"
+                                    ><span v-if="index > 0" class="text-slate-300"> · </span>{{ String.fromCharCode(65 + index) }}.
+                                    <RichContent :content="option"
+                                /></template>
                                 <span v-if="item.optionCount > item.options.length"> · …</span>
                             </span>
                             <span class="mt-1 block text-[11px] text-slate-400">

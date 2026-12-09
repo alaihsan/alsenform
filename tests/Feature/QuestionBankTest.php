@@ -138,6 +138,18 @@ test('the bank is searched by words in the question and its options, and filtere
         ->and($titles(['search' => '_']))->toBe([]);
 });
 
+test('long questions and options are shortened in the bank without cutting a formula in half', function () {
+    $words = str_repeat('kata ', 56);
+    saveExam($this->exam, [bankQuestion(1, $words.'$\sqrt{144} + 2^3 + \frac{1}{2}$ adalah', [
+        'options' => ['Jawaban '.str_repeat('panjang ', 7).'$\frac{a^2 + b^2}{c}$ selesai', '$\frac{5}{4}$'],
+    ])]);
+
+    $item = $this->actingAs($this->teacher)->getJson(route('question-bank.index'))->assertOk()->json('items.0');
+
+    expect($item['title'])->toBe(rtrim($words).'...')
+        ->and($item['options'])->toBe(['Jawaban'.str_repeat(' panjang', 7).'...', '$\frac{5}{4}$']);
+});
+
 test('the bank is paged', function () {
     saveExam($this->exam, collect(range(1, QuestionBank::PER_PAGE + 5))->map(fn (int $id) => bankQuestion($id, "Soal nomor {$id}"))->all());
 

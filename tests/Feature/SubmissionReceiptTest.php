@@ -116,6 +116,27 @@ test('the server keeps a copy of the answers every five minutes during the exam'
         ->assertJsonPath('snapshots.1.answers.2.answer', '2');
 });
 
+test('the history shortens long questions without cutting a formula in half', function () {
+    $this->exam->update(['questions' => [[
+        'id' => 1,
+        'title' => '<p>Sisi miring segitiga siku-siku dengan sisi tegak 6 cm dan 8 cm adalah $\sqrt{6^2 + 8^2} = \sqrt{100}$ cm, buktikan</p>',
+        'type' => 'Short answer',
+        'answer' => '10',
+        'points' => 1,
+    ]]]);
+    $attempt = startedAttempt($this->exam, $this->student, ['expires_at' => now()->addHour()]);
+    $this->actingAs($this->student)->postJson(route('forms.responses.store', $this->exam->slug), [
+        'session_token' => $attempt->session_token,
+        'answers' => [1 => '$\sqrt{100} = 10$'],
+    ])->assertOk();
+
+    $this->actingAs($this->teacher)
+        ->getJson(route('forms.responses.history', [$this->exam, QuizResponse::query()->sole()]))
+        ->assertOk()
+        ->assertJsonPath('final.answers.0.title', 'Sisi miring segitiga siku-siku dengan sisi tegak 6 cm dan 8 cm adalah...')
+        ->assertJsonPath('final.answers.0.answer', '$\sqrt{100} = 10$');
+});
+
 test('only the exam\'s teachers see the history of its answers', function () {
     $attempt = startedAttempt($this->exam, $this->student, ['expires_at' => now()->addHour()]);
     $this->actingAs($this->student)->postJson(route('forms.responses.store', $this->exam->slug), [
