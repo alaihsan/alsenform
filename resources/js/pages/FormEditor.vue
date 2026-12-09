@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AccountMenu from '@/components/AccountMenu.vue';
+import CollapsibleContent from '@/components/CollapsibleContent.vue';
 import RichContent from '@/components/RichContent.vue';
 import AddonExamSwitches from '@/components/addons/AddonExamSwitches.vue';
 import AddonGallery, { type AddonEntry } from '@/components/addons/AddonGallery.vue';
@@ -20,10 +21,15 @@ import RichTextInput from '@/components/form-editor/RichTextInput.vue';
 import SectionTargetSelect from '@/components/form-editor/SectionTargetSelect.vue';
 import SelectionFormatToolbar from '@/components/form-editor/SelectionFormatToolbar.vue';
 import DeliveryQualityCard from '@/components/form-editor/DeliveryQualityCard.vue';
+import ExtendTimeCard from '@/components/form-editor/ExtendTimeCard.vue';
 import UnlockRequestsPanel, { type UnlockPanelEntry } from '@/components/form-editor/UnlockRequestsPanel.vue';
 import {
+    AUDIO_PLAY_LIMITS,
+    audioOptionQuestionTypes,
     backgroundPatterns,
     colorThemes,
+    DEFAULT_VOICE_ANSWER_SECONDS,
+    DESCRIPTION_MAX_CHARACTERS,
     fonts,
     gridQuestionTypes,
     noOptionQuestionTypes,
@@ -36,15 +42,22 @@ import {
     scaleQuestionTypes,
     templatePresets,
     UNTITLED_QUESTION,
+    VOICE_ANSWER_DURATIONS,
 } from '@/constants/form-editor';
+import AudioPlayer from '@/components/audio/AudioPlayer.vue';
+import AudioUpload from '@/components/audio/AudioUpload.vue';
+import { durationLabel, formatAudioSize, type AudioClip } from '@/lib/audio';
 import FormDesigner from '@/components/form-design/FormDesigner.vue';
+import { useCardReorder } from '@/composables/useCardReorder';
+import { useOnlineAddress } from '@/composables/useOnlineAddress';
 import { BRAND_ICON, BRAND_NAME } from '@/lib/brand';
 import { copyText } from '@/lib/clipboard';
 import { DEFAULT_DESIGN, designVariables, logoJustify, pageBackgroundStyle, useDesignCss, withDesignDefaults, type FormDesign } from '@/lib/formDesign';
 import { FORMULA_PALETTES } from '@/lib/formulas';
 import { CONTENT_ITEM_TYPES, type PreviewAnswer, type Question, type QuestionType, type QuizFormPayload, type SectionTarget } from '@/types/quiz';
-import { hasMathOrArabic, isPredominantlyArabic, stripRichFormatting } from '@/utils/rich-content';
+import { hasMathOrArabic, isPredominantlyArabic, stripRichFormatting, visibleLength } from '@/utils/rich-content';
 import { BRANCHING_TYPES, FIRST_SECTION, NEXT_SECTION, SUBMIT_FORM, flowSections } from '@/utils/section-flow';
+import { downloadFile } from '@/utils/download';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { useDebounceFn } from '@vueuse/core';
 import axios from 'axios';
@@ -61,6 +74,7 @@ import {
     Download,
     ExternalLink,
     Eye,
+    FileDown,
     FileText,
     FileUp,
     History,
@@ -69,7 +83,9 @@ import {
     Link2,
     ListFilter,
     Maximize2,
+    Mic,
     MoreVertical,
+    Music,
     Paintbrush,
     Palette,
     PanelTop,
@@ -91,6 +107,8 @@ import {
     ZoomIn,
     CornerDownRight,
     GitBranch,
+    Globe,
+    GraduationCap,
 } from 'lucide-vue-next';
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import MediaLightboxModal from '@/components/MediaLightboxModal.vue';
@@ -131,11 +149,22 @@ const form = reactive({
                 const kept = { ...m, type: m.type, url: m.url ?? '' };
                 delete kept.isUploading;
                 delete kept.uploadError;
+                delete kept.uploadProgress;
                 return kept;
             }),
+            // The sound of each choice, and the longest spoken answer: kept, or every save would drop them.
+            ...(Array.isArray(q.optionAudio) ? { optionAudio: q.optionAudio.map((clip) => (clip?.url ? { ...clip } : null)) } : {}),
+            ...(q.maxDuration ? { maxDuration: q.maxDuration } : {}),
             points: q.points ?? 1,
-            // Kept, or every save would drop it.
+            // Where a section leads and where each answer sends the student: kept, or every save would reset them to "next".
+            ...(q.goTo !== undefined ? { goTo: q.goTo } : {}),
+            ...(q.branching ? { branching: true } : {}),
+            ...(q.optionGoTo ? { optionGoTo: [...q.optionGoTo] } : {}),
+            // Kept, or every save would drop them.
             ...(q.explanation ? { explanation: q.explanation } : {}),
+            ...(q.optionScores ? { optionScores: [...q.optionScores] } : {}),
+            ...(q.columnScores ? { columnScores: [...q.columnScores] } : {}),
+            ...(q.scoreEntry ? { scoreEntry: true } : {}),
         })) ?? [
             {
                 id: 1,
@@ -155,6 +184,8 @@ const form = reactive({
         showProgress: props.quizForm?.settings?.showProgress ?? true,
         shuffleQuestions: props.quizForm?.settings?.shuffleQuestions ?? false,
         shuffleOptions: props.quizForm?.settings?.shuffleOptions ?? false,
+        // Where the first section leads when the form does not start with a section item.
+        firstSectionGoTo: props.quizForm?.settings?.firstSectionGoTo as SectionTarget | undefined,
         questionDraw: {
             enabled: false,
             mode: 'count',
@@ -163,6 +194,9 @@ const form = reactive({
             perDifficulty: { mudah: 0, sedang: 0, sulit: 0, ...(props.quizForm?.settings?.questionDraw?.perDifficulty ?? {}) },
         } as QuestionDraw,
         isQuiz: props.quizForm?.settings?.isQuiz ?? true,
+        optionScoring: props.quizForm?.settings?.optionScoring ?? false,
+        interviewMode: props.quizForm?.settings?.interviewMode ?? false,
+        listedForStudents: props.quizForm?.settings?.listedForStudents ?? true,
         // "verified" was never verified: it asks the email like "responder".
         emailCollectionMode: (props.quizForm?.settings?.emailCollectionMode ?? (props.quizForm?.settings?.collectEmail ? 'responder' : 'none')) === 'none' ? 'none' : 'responder',
         limitOneResponse: props.quizForm?.settings?.limitOneResponse ?? false,
@@ -187,7 +221,7 @@ const form = reactive({
         questionFont: props.quizForm?.settings?.questionFont ?? "'Inter', sans-serif",
         answerFont: props.quizForm?.settings?.answerFont ?? "'Inter', sans-serif",
         themeColorClass: props.quizForm?.settings?.themeColorClass ?? 'bg-indigo-600',
-        backgroundColorClass: props.quizForm?.settings?.backgroundColorClass ?? 'bg-[#f0efff]',
+        backgroundColorClass: props.quizForm?.settings?.backgroundColorClass ?? 'bg-canvas-strong',
         backgroundPatternClass: props.quizForm?.settings?.backgroundPatternClass ?? 'pattern-none',
         // Desainer Form add-on: null until the teacher designs the exam.
         design: props.quizForm?.settings?.design ? withDesignDefaults(props.quizForm.settings.design) : (null as FormDesign | null),
@@ -226,19 +260,7 @@ const showPublish = ref(false);
 const showMoreMenu = ref(false);
 const openTypeMenuQuestionId = ref<number | null>(null);
 const editingAnswerKeyQuestionId = ref<number | null>(null);
-const draggedQuestionId = ref<number | null>(null);
-const draggableQuestionId = ref<number | null>(null);
 const activeLightboxMedia = ref<{ url: string; type: 'image' | 'video'; caption?: string } | null>(null);
-
-const enableCardDrag = (id: number) => {
-    draggableQuestionId.value = id;
-};
-
-const disableCardDrag = () => {
-    if (draggedQuestionId.value === null) {
-        draggableQuestionId.value = null;
-    }
-};
 
 const setMediaWidth = (media: any, width: string) => {
     media.width = width;
@@ -259,7 +281,8 @@ const openLightbox = (media: any) => {
 };
 const docxFileInput = ref<HTMLInputElement | null>(null);
 const examviewFileInput = ref<HTMLInputElement | null>(null);
-const importSource = ref<'examview' | 'docx' | 'bank'>('examview');
+const moodleFileInput = ref<HTMLInputElement | null>(null);
+const importSource = ref<'examview' | 'moodle' | 'docx' | 'bank'>('examview');
 const isImportModalOpen = ref(false);
 const isImportingFile = ref(false);
 const importError = ref('');
@@ -498,6 +521,8 @@ const formDesignerAddon = computed(() => addonCatalog.value.find((addon) => addo
 const formulaPalettes = computed(() => FORMULA_PALETTES.filter((palette) => addonCatalog.value.some((addon) => addon.key === palette.key && addon.installed)));
 // Teks Arab (RTL): the RTL button in each question's toolbar while the teacher editing has the add-on installed.
 const hasRtlButton = computed(() => addonCatalog.value.some((addon) => addon.key === 'arabic-rtl' && addon.installed));
+// Ekspor Soal ke Word: "Ekspor ke Word" in the More menu while the teacher editing has the add-on installed.
+const hasDocxExport = computed(() => addonCatalog.value.some((addon) => addon.key === 'docx-export' && addon.installed));
 
 // Filter Cerdas: the results in a full-screen Excel mode, loaded (code and data) only when it is opened.
 const isSmartFilterOpen = ref(false);
@@ -527,6 +552,7 @@ const isDesignerOn = computed(() => Boolean(formDesignerAddon.value && isAddonOn
 const activeDesign = computed<FormDesign | null>(() => (isDesignerOn.value && form.settings.design ? withDesignDefaults(form.settings.design) : null));
 const activeDesignVariables = computed(() => (activeDesign.value ? designVariables(activeDesign.value) : undefined));
 const themeClass = computed(() => (activeDesign.value ? 'af-accent-bg' : (form.settings.themeColorClass ?? 'bg-indigo-600')));
+const descriptionLength = computed(() => visibleLength(form.description));
 const showFormDesigner = ref(false);
 useDesignCss(activeDesign);
 
@@ -702,6 +728,19 @@ watch(
     },
 );
 const shareUrl = computed(() => publicUrl.value);
+/* Alamat online: the exam's link on the internet, on the address the tunnel has now (it changes
+ * when the tunnel starts again), for students outside the school network. */
+const { url: onlineAddress } = useOnlineAddress();
+const onlineShareUrl = computed<string | null>(() => {
+    if (!onlineAddress.value) {
+        return null;
+    }
+    try {
+        return `${onlineAddress.value}${new URL(shareUrl.value, window.location.origin).pathname}`;
+    } catch {
+        return null;
+    }
+});
 const responseQuestions = computed(() => props.quizForm?.responses?.questions ?? []);
 const latestResponses = computed(() => props.quizForm?.responses?.latest ?? []);
 
@@ -717,7 +756,7 @@ const gradebook = computed(() => props.quizForm?.responses?.gradebook ?? []);
 const pieChartStyle = (question: NonNullable<QuizFormPayload['responses']>['questions'][number]) => {
     if (!question.total || !question.options.length) {
         return {
-            background: '#e2e8f0',
+            background: 'rgb(var(--c-slate-200))',
         };
     }
 
@@ -1080,6 +1119,9 @@ const duplicateQuestion = (question: Question) => {
         options: [...question.options],
         rows: question.rows ? [...question.rows] : [],
         columns: question.columns ? [...question.columns] : [],
+        optionScores: question.optionScores ? [...question.optionScores] : undefined,
+        columnScores: question.columnScores ? [...question.columnScores] : undefined,
+        optionAudio: question.optionAudio ? question.optionAudio.map((clip) => (clip ? { ...clip } : null)) : undefined,
         answer:
             typeof question.answer === 'object' && question.answer !== null
                 ? Array.isArray(question.answer)
@@ -1119,6 +1161,61 @@ const deleteQuestion = (question: Question) => {
     markChanged('Pertanyaan dihapus');
 };
 
+/*
+ * Angket berskor: each choice carries its own score (the options, or the columns of a grid), kept
+ * beside them in their order, and an answer earns the score of what was chosen (App\Support\QuizScoring).
+ */
+const isOptionScoring = computed(() => Boolean(form.settings.isQuiz && form.settings.optionScoring));
+/** Mode pewawancara: an interviewer fills the scored questionnaire for one candidate after another. */
+const isInterview = computed(() => isOptionScoring.value && Boolean(form.settings.interviewMode));
+const canScoreChoices = (question: Question) =>
+    isOptionScoring.value && (optionQuestionTypes.includes(question.type) || question.type === 'Multiple-choice grid');
+const scoresKeyOf = (question: Question): 'optionScores' | 'columnScores' => (question.type === 'Multiple-choice grid' ? 'columnScores' : 'optionScores');
+const choicesOf = (question: Question): string[] => (question.type === 'Multiple-choice grid' ? (question.columns ?? []) : question.options);
+const choiceScore = (question: Question, index: number): number | null => question[scoresKeyOf(question)]?.[index] ?? null;
+
+const setChoiceScore = (question: Question, index: number, value: string) => {
+    const key = scoresKeyOf(question);
+    const scores = choicesOf(question).map((_, at) => question[key]?.[at] ?? null);
+    const score = value.trim() === '' ? null : Math.round(Number(value));
+    scores[index] = score === null || !Number.isFinite(score) ? null : Math.max(0, Math.min(100, score));
+    question[key] = scores;
+    markChanged('Skor jawaban diperbarui');
+};
+
+/** Mode pewawancara: whether the interviewer may type the score of each choice made (one choice, or ticked ones). */
+const canTypeScores = (question: Question) =>
+    isInterview.value && canScoreChoices(question) && ['Multiple choice', 'Drop-down', 'Dropdown', 'Checkboxes'].includes(question.type);
+/** "Skor diisi pewawancara": the score of each option is its maximum, the interviewer types 0 up to it. */
+const isScoreEntry = (question: Question) => canTypeScores(question) && question.scoreEntry === true;
+const setScoreEntry = (question: Question, isOn: boolean) => {
+    if (isOn) {
+        question.scoreEntry = true;
+    } else {
+        delete question.scoreEntry;
+    }
+    markChanged(isOn ? 'Skor diisi pewawancara' : 'Skor mengikuti pilihan');
+};
+
+/** The highest score an answer can earn, as the server counts it: the best option, all ticked options, the best column in every row. */
+const maxChoiceScore = (question: Question): number => {
+    const scores = choicesOf(question).map((_, at) => Math.max(0, choiceScore(question, at) ?? 0));
+    if (scores.length === 0) {
+        return 0;
+    }
+    if (question.type === 'Checkboxes') {
+        return scores.reduce((sum, score) => sum + score, 0);
+    }
+
+    return Math.max(...scores) * (question.type === 'Multiple-choice grid' ? (question.rows?.length ?? 0) : 1);
+};
+
+const removeGridColumn = (question: Question, columnIndex: number) => {
+    question.columns?.splice(columnIndex, 1);
+    question.columnScores?.splice(columnIndex, 1);
+    markChanged('Kolom dihapus');
+};
+
 const addOption = (question: Question, label = `Opsi ${question.options.length + 1}`) => {
     question.options.push(label);
     markChanged('Pilihan ditambahkan');
@@ -1146,6 +1243,9 @@ const handleOptionEnter = (event: KeyboardEvent, question: Question) => {
 const removeOption = (question: Question, optionIndex: number) => {
     question.options.splice(optionIndex, 1);
     question.optionGoTo?.splice(optionIndex, 1);
+    question.optionScores?.splice(optionIndex, 1);
+    question.optionAudio?.splice(optionIndex, 1);
+    openOptionAudioKey.value = null;
     if (question.options.length === 0 && !noOptionQuestionTypes.includes(question.type)) {
         question.options.push('Opsi 1');
     }
@@ -1255,9 +1355,27 @@ const updateQuestionType = (question: Question, type: QuestionType) => {
     question.type = type;
     openTypeMenuQuestionId.value = null;
 
+    if (!optionQuestionTypes.includes(type)) {
+        delete question.optionScores;
+    }
+    if (type !== 'Multiple-choice grid') {
+        delete question.columnScores;
+    }
+    if (!audioOptionQuestionTypes.includes(type)) {
+        delete question.optionAudio;
+    }
+    // Jawaban Suara: a minute to speak, like a TOEFL speaking task, until the teacher sets another.
+    if (type === 'Voice answer') {
+        question.maxDuration ??= DEFAULT_VOICE_ANSWER_SECONDS;
+    } else {
+        delete question.maxDuration;
+    }
+
     if (optionQuestionTypes.includes(type)) {
         if (question.options.length === 0 || gridQuestionTypes.includes(previousType)) {
             question.options = ['Opsi 1'];
+            delete question.optionScores;
+            delete question.optionAudio;
         }
         normalizeCorrectAnswer(question);
         normalizeChoiceAnswer(question);
@@ -1392,15 +1510,145 @@ const addTitleDescription = () => {
     markChanged('Judul dan deskripsi ditambahkan');
 };
 
-const addMediaToActiveQuestion = (type: 'image' | 'video') => {
+const addMediaToActiveQuestion = (type: 'image' | 'video' | 'audio') => {
     activeQuestion.value.media.push({
         type,
         url: '',
-        sourceType: 'upload',
+        sourceType: type === 'audio' ? 'record' : 'upload',
         isUploading: false,
         uploadError: '',
+        ...(type === 'audio' ? { maxPlays: 0 } : {}),
     });
-    markChanged(type === 'image' ? 'Gambar ditambahkan ke pertanyaan' : 'Video ditambahkan ke pertanyaan');
+    markChanged({ image: 'Gambar ditambahkan ke pertanyaan', video: 'Video ditambahkan ke pertanyaan', audio: 'Audio ditambahkan ke pertanyaan' }[type]);
+};
+
+/*
+ * Sound for a question or a choice: recorded here or chosen as a file. The server compresses it
+ * to a light MP3 and says how long it is (App\Services\AudioCompressor).
+ */
+type UploadedAudio = AudioClip & { originalSize?: number; compressed?: boolean };
+
+const uploadAudio = async (file: File, onProgress: (percent: number) => void): Promise<UploadedAudio> => {
+    const body = new FormData();
+    body.append('file', file);
+    const response = await axios.post(route('forms.media.audio'), body, {
+        timeout: 300000,
+        onUploadProgress: (progress) => {
+            if (progress.total) {
+                onProgress(Math.round((progress.loaded / progress.total) * 100));
+            }
+        },
+    });
+
+    return response.data as UploadedAudio;
+};
+
+const audioUploadError = (error: any): string =>
+    error?.response?.data?.errors?.file?.[0] ??
+    (error?.response?.status === 413 ? 'Berkas suara terlalu besar untuk server: paling besar 40 MB.' : null) ??
+    error?.response?.data?.message ??
+    'Suara gagal terkirim. Periksa koneksi, lalu coba lagi.';
+
+/** What the compression saved, as "4,2 MB → 610 KB". */
+const compressionNote = ref<Record<string, string>>({});
+const noteCompression = (key: string, uploaded: UploadedAudio) => {
+    compressionNote.value[key] =
+        uploaded.compressed && uploaded.originalSize && uploaded.size && uploaded.originalSize > uploaded.size
+            ? `Dikompres ${formatAudioSize(uploaded.originalSize)} → ${formatAudioSize(uploaded.size)}`
+            : '';
+};
+
+const handleQuestionAudio = async (question: Question, media: Question['media'][number], file: File) => {
+    if (file.size > 40 * 1024 * 1024) {
+        media.uploadError = 'Berkas suara terlalu besar: paling besar 40 MB.';
+        return;
+    }
+    media.isUploading = true;
+    media.uploadProgress = 0;
+    media.uploadError = '';
+    try {
+        const uploaded = await uploadAudio(file, (percent) => (media.uploadProgress = percent));
+        media.url = uploaded.url;
+        media.duration = uploaded.duration ?? null;
+        media.size = uploaded.size ?? null;
+        noteCompression(uploaded.url, uploaded);
+        markChanged('Audio soal disimpan');
+    } catch (error: any) {
+        media.uploadError = audioUploadError(error);
+    } finally {
+        media.isUploading = false;
+        media.uploadProgress = null;
+    }
+};
+
+const setAudioPlayLimit = (media: Question['media'][number], plays: number) => {
+    media.maxPlays = plays;
+    markChanged(plays ? `Audio boleh diputar ${plays}×` : 'Audio boleh diputar tanpa batas');
+};
+
+const replaceQuestionAudio = (media: Question['media'][number]) => {
+    media.url = '';
+    media.duration = null;
+    media.size = null;
+    markChanged('Audio soal diganti');
+};
+
+/** The sound of each choice: one recorder open at a time, below its choice. */
+const openOptionAudioKey = ref<string | null>(null);
+const optionAudioState = reactive<Record<string, { busy: boolean; progress: number | null; error: string }>>({});
+const optionAudioKey = (question: Question, optionIndex: number) => `${question.id}:${optionIndex}`;
+const canHaveOptionAudio = (question: Question) => audioOptionQuestionTypes.includes(question.type);
+const optionAudioOf = (question: Question, optionIndex: number): AudioClip | null => question.optionAudio?.[optionIndex] ?? null;
+
+const toggleOptionAudio = (question: Question, optionIndex: number) => {
+    const key = optionAudioKey(question, optionIndex);
+    openOptionAudioKey.value = openOptionAudioKey.value === key ? null : key;
+};
+
+const setOptionAudio = (question: Question, optionIndex: number, clip: AudioClip | null) => {
+    const clips = question.options.map((_, at) => question.optionAudio?.[at] ?? null);
+    clips[optionIndex] = clip;
+    if (clips.some((item) => item !== null)) {
+        question.optionAudio = clips;
+    } else {
+        delete question.optionAudio;
+    }
+};
+
+const handleOptionAudio = async (question: Question, optionIndex: number, file: File) => {
+    const key = optionAudioKey(question, optionIndex);
+    const state = (optionAudioState[key] = { busy: true, progress: 0, error: '' });
+    if (file.size > 40 * 1024 * 1024) {
+        Object.assign(state, { busy: false, error: 'Berkas suara terlalu besar: paling besar 40 MB.' });
+        return;
+    }
+    try {
+        const uploaded = await uploadAudio(file, (percent) => (state.progress = percent));
+        setOptionAudio(question, optionIndex, { url: uploaded.url, duration: uploaded.duration ?? null, size: uploaded.size ?? null });
+        noteCompression(uploaded.url, uploaded);
+        openOptionAudioKey.value = null;
+        markChanged('Audio pilihan disimpan');
+    } catch (error: any) {
+        state.error = audioUploadError(error);
+    } finally {
+        state.busy = false;
+        state.progress = null;
+    }
+};
+
+const removeOptionAudio = (question: Question, optionIndex: number) => {
+    setOptionAudio(question, optionIndex, null);
+    markChanged('Audio pilihan dihapus');
+};
+
+/** Jawaban Suara: the longest recording (0: no limit). */
+const setVoiceAnswerDuration = (question: Question, seconds: number) => {
+    if (seconds > 0) {
+        question.maxDuration = seconds;
+    } else {
+        delete question.maxDuration;
+    }
+    markChanged(seconds > 0 ? `Rekaman paling lama ${durationLabel(seconds)}` : 'Rekaman tanpa batas waktu');
 };
 
 const handleMediaUpload = async (event: Event, media: any) => {
@@ -1448,15 +1696,16 @@ const handleMediaUpload = async (event: Event, media: any) => {
     }
 };
 
-const moveQuestion = (fromId: number, toId: number) => {
-    if (fromId === toId) {
-        return;
-    }
+/*
+ * Moving questions, sections and titles, like in Google Forms: hold the ⋮ of a card (or the dots on
+ * top of it) and drag it where the blue line shows; the arrow keys on them move it one place. The
+ * card moves when it is dropped (composables/useCardReorder): sections are found by their own id,
+ * so the jumps between sections stay as they were.
+ */
+const questionList = ref<{ $el: HTMLElement } | null>(null);
 
-    const fromIndex = form.questions.findIndex((question: Question) => question.id === fromId);
-    const toIndex = form.questions.findIndex((question: Question) => question.id === toId);
-
-    if (fromIndex < 0 || toIndex < 0) {
+const moveQuestionTo = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex || !form.questions[fromIndex] || toIndex < 0 || toIndex >= form.questions.length) {
         return;
     }
 
@@ -1466,35 +1715,35 @@ const moveQuestion = (fromId: number, toId: number) => {
     markChanged('Urutan pertanyaan diubah');
 };
 
-const handleDragStart = (question: Question, event: DragEvent) => {
-    const target = event.target as HTMLElement;
-    const isFromHandle = target.closest('[data-drag-handle]');
-    if (!draggableQuestionId.value || !isFromHandle) {
-        event.preventDefault();
-        return;
-    }
-    draggedQuestionId.value = question.id;
-    activeQuestionId.value = question.id;
-    event.dataTransfer?.setData('text/plain', String(question.id));
-    if (event.dataTransfer) {
-        event.dataTransfer.effectAllowed = 'move';
-    }
-};
+const {
+    draggingIndex: reorderingIndex,
+    ghost: reorderGhost,
+    line: reorderLine,
+    start: startReorder,
+    moveByKey: reorderByKey,
+} = useCardReorder({
+    list: () => questionList.value?.$el ?? null,
+    count: () => form.questions.length,
+    move: moveQuestionTo,
+});
 
-const handleDragEnd = () => {
-    draggedQuestionId.value = null;
-    draggableQuestionId.value = null;
-};
-
-const handleDrop = (question: Question, event: DragEvent) => {
-    event.preventDefault();
-    const fromId = Number(event.dataTransfer?.getData('text/plain') || draggedQuestionId.value);
-    if (fromId) {
-        moveQuestion(fromId, question.id);
+/** What the card being moved shows while it follows the pointer. */
+const reorderGhostText = computed<{ label: string; title: string } | null>(() => {
+    const item: Question | undefined = reorderingIndex.value === null ? undefined : form.questions[reorderingIndex.value];
+    if (!item) {
+        return null;
     }
-    draggedQuestionId.value = null;
-    draggableQuestionId.value = null;
-};
+
+    const title = stripRichFormatting(item.title).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (item.type === 'Section') {
+        return { label: sectionLabels.value[item.id] ?? 'Bagian', title: title || 'Bagian tanpa judul' };
+    }
+    if (isContentItem(item)) {
+        return { label: 'Judul dan deskripsi', title: title || 'Tanpa judul' };
+    }
+
+    return { label: `Soal ${answerableQuestions.value.indexOf(item) + 1} · ${questionTypeLabel(item.type)}`, title: title || 'Pertanyaan tanpa judul' };
+});
 
 /*
  * Labels of the questions (kept in the question bank): subject, class, chapter and difficulty.
@@ -1600,6 +1849,29 @@ const downloadImportTemplate = () => {
     markChanged('Templat DOCX diunduh');
 };
 
+/** Ekspor Soal ke Word: the exam as saved, in the import template's format. */
+const isExportingDocx = ref(false);
+const exportDocx = async () => {
+    showMoreMenu.value = false;
+    if (!props.quizForm || isExportingDocx.value) {
+        return;
+    }
+    isExportingDocx.value = true;
+    statusMessage.value = 'Menyiapkan berkas Word...';
+    try {
+        // The file is made from the saved exam: flush a pending autosave first.
+        if (hasUnsavedChanges.value || isSaving.value) {
+            await new Promise<void>((resolve) => saveDraft(false, resolve));
+        }
+        await downloadFile(route('forms.docx-export', props.quizForm.id), { fallbackName: 'soal.docx' });
+        statusMessage.value = 'Soal diekspor ke Word (.docx)';
+    } catch (error) {
+        statusMessage.value = (error as Error).message;
+    } finally {
+        isExportingDocx.value = false;
+    }
+};
+
 const handleImportDocxFile = async (event: Event) => {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
@@ -1653,6 +1925,8 @@ const handleImportDocxFile = async (event: Event) => {
                     required: !!q.required,
                     media: Array.isArray(q.media) ? [...q.media] : [],
                     points: q.points ?? 1,
+                    // "Pembahasan:" in the Word file.
+                    ...(q.explanation ? { explanation: q.explanation } : {}),
                 };
                 form.questions.push(question);
                 activeQuestionId.value = question.id;
@@ -1680,7 +1954,11 @@ const handleImportDocxFile = async (event: Event) => {
     }
 };
 
-const handleImportExamViewFile = async (event: Event) => {
+/**
+ * ExamView (.zip) and Moodle XML: the server reads the file and returns the questions with their
+ * media, the Pembahasan and "title and description" items (Moodle descriptions, Cloze texts).
+ */
+const importQuestionPackage = async (event: Event, endpoint: string, source: string, fallbackError: string) => {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
 
@@ -1697,7 +1975,7 @@ const handleImportExamViewFile = async (event: Event) => {
     formData.append('file', file);
 
     try {
-        const response = await axios.post('/questions/import-examview', formData, {
+        const response = await axios.post(endpoint, formData, {
             headers: {
                 'Content-Type': 'multipart/form-data',
             },
@@ -1706,9 +1984,10 @@ const handleImportExamViewFile = async (event: Event) => {
         const importedQuestions = response.data.questions;
         if (Array.isArray(importedQuestions) && importedQuestions.length > 0) {
             importedQuestions.forEach((q: any) => {
+                const isContent = CONTENT_ITEM_TYPES.includes(q.type);
                 const question: Question = {
                     id: nextQuestionId++,
-                    title: q.title || UNTITLED_QUESTION,
+                    title: isContent ? q.title || '' : q.title || UNTITLED_QUESTION,
                     description: q.description || '',
                     type: q.type || 'Multiple choice',
                     options: Array.isArray(q.options) ? [...q.options] : [],
@@ -1723,36 +2002,59 @@ const handleImportExamViewFile = async (event: Event) => {
                     required: !!q.required,
                     media: Array.isArray(q.media) ? [...q.media] : [],
                     points: q.points ?? 1,
+                    // Moodle: the general feedback, the feedback of each answer and the hints.
+                    ...(q.explanation ? { explanation: q.explanation } : {}),
                 };
                 form.questions.push(question);
                 activeQuestionId.value = question.id;
             });
 
+            const questionCount = importedQuestions.filter((q: any) => !CONTENT_ITEM_TYPES.includes(q.type)).length;
             activeTab.value = 'questions';
-            markChanged(`${importedQuestions.length} soal ExamView berhasil diimpor`);
+            markChanged(`${questionCount} soal ${source} berhasil diimpor`);
 
             // Keep the dialog open when some questions need attention (missing image, answer key, ...).
             const warnings: string[] = Array.isArray(response.data.warnings) ? response.data.warnings : [];
             if (warnings.length > 0) {
                 importWarnings.value = warnings;
-                importSummary.value = `${importedQuestions.length} soal berhasil diimpor. Periksa catatan berikut:`;
+                importSummary.value = `${questionCount} soal berhasil diimpor. Periksa catatan berikut:`;
             } else {
                 isImportModalOpen.value = false;
             }
         } else {
-            importError.value = 'Tidak ada pertanyaan valid yang ditemukan di dalam berkas ExamView.';
+            importError.value = `Tidak ada pertanyaan valid yang ditemukan di dalam berkas ${source}.`;
         }
     } catch (error: any) {
-        importError.value =
-            error.response?.data?.message || 'Gagal mengimpor file ExamView. Pastikan format berkas ZIP hasil ekspor Blackboard benar.';
+        importError.value = error.response?.data?.message || fallbackError;
     } finally {
         isImportingFile.value = false;
         input.value = '';
     }
 };
 
+const handleImportExamViewFile = (event: Event) =>
+    importQuestionPackage(
+        event,
+        '/questions/import-examview',
+        'ExamView',
+        'Gagal mengimpor file ExamView. Pastikan format berkas ZIP hasil ekspor Blackboard benar.',
+    );
+
+const handleImportMoodleFile = (event: Event) =>
+    importQuestionPackage(
+        event,
+        '/questions/import-moodle',
+        'Moodle',
+        'Gagal mengimpor file Moodle. Pastikan berkas .xml diekspor dengan pilihan "Moodle XML format".',
+    );
+
 const copyShareUrl = async () => {
     markChanged((await copyText(shareUrl.value)) ? 'Tautan disalin' : shareUrl.value);
+};
+const copyOnlineShareUrl = async () => {
+    if (onlineShareUrl.value) {
+        markChanged((await copyText(onlineShareUrl.value)) ? 'Tautan online disalin' : onlineShareUrl.value);
+    }
 };
 
 // Toast Notification State
@@ -2019,7 +2321,7 @@ watch(
     <main
         :class="[
             'min-h-screen text-slate-900 transition-all duration-300',
-            activeDesign ? '' : (form.settings.backgroundColorClass ?? 'bg-[#f0efff]'),
+            activeDesign ? '' : (form.settings.backgroundColorClass ?? 'bg-canvas-strong'),
             activeDesign?.backgroundImage ? '' : (form.settings.backgroundPatternClass ?? 'pattern-none'),
         ]"
         :style="activeDesign ? pageBackgroundStyle(activeDesign) : undefined"
@@ -2028,7 +2330,7 @@ watch(
             <div class="flex h-16 items-center gap-3 px-4 sm:px-5">
                 <button
                     type="button"
-                    class="h-9 w-9 shrink-0 rounded-[22%] transition hover:-translate-y-0.5 hover:shadow-[0_4px_0_#311a72]"
+                    class="h-9 w-9 shrink-0 rounded-[22%] transition hover:-translate-y-0.5 hover:shadow-[0_4px_0_theme(colors.violet.950)]"
                     aria-label="Kembali ke beranda"
                     title="Kembali ke Beranda"
                     @click="navigateBackToDashboard"
@@ -2202,6 +2504,16 @@ watch(
                                 Buka pratinjau
                             </button>
                             <button
+                                v-if="hasDocxExport"
+                                type="button"
+                                class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-slate-50 disabled:opacity-60"
+                                :disabled="isExportingDocx"
+                                @click="exportDocx"
+                            >
+                                <FileDown class="h-4 w-4 text-indigo-600" />
+                                {{ isExportingDocx ? 'Menyiapkan berkas...' : 'Ekspor ke Word' }}
+                            </button>
+                            <button
                                 type="button"
                                 class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left hover:bg-slate-50 lg:hidden"
                                 @click="
@@ -2260,7 +2572,9 @@ watch(
 
         <section class="mx-auto grid max-w-[980px] grid-cols-1 gap-4 px-4 pb-28 pt-5 sm:px-5 lg:grid-cols-[minmax(0,1fr)_60px] lg:pb-5">
             <input ref="docxFileInput" type="file" accept=".docx" class="hidden" @change="handleImportDocxFile" />
-            <input ref="examviewFileInput" type="file" accept=".zip" class="hidden" @change="handleImportExamViewFile" />
+            <!-- .bnk/.tst can be picked too: the server then explains how to export them from ExamView. -->
+            <input ref="examviewFileInput" type="file" accept=".zip,.bnk,.tst" class="hidden" @change="handleImportExamViewFile" />
+            <input ref="moodleFileInput" type="file" accept=".xml,text/xml,application/xml" class="hidden" @change="handleImportMoodleFile" />
             <div class="space-y-4">
                 <p class="text-sm font-medium text-slate-500" :style="activeDesignVariables ? { color: activeDesignVariables['--af-on-bg-muted'] } : undefined">{{ statusMessage }}</p>
 
@@ -2363,18 +2677,37 @@ watch(
                                 @change="handleTitleBlur"
                                 @keydown.enter.prevent="handleTitleBlur"
                             />
-                            <RichTextInput
-                                v-model="form.description"
-                                :dir="isPredominantlyArabic(form.description) ? 'rtl' : 'auto'"
-                                class="af-description w-full border-0 border-b border-transparent bg-transparent p-0 text-base text-slate-500 transition focus:border-indigo-500 sm:text-lg"
-                                :style="{ fontFamily: form.settings.answerFont ?? 'inherit' }"
-                                placeholder="Deskripsi ujian"
-                                @update:model-value="markChanged('Deskripsi diperbarui')"
-                            />
+                            <!-- Up to 2000 characters: a long one folds, and unfolds again to be written in -->
+                            <CollapsibleContent expand-on-focus :collapsed-height="140" data-testid="form-description">
+                                <RichTextInput
+                                    v-model="form.description"
+                                    :dir="isPredominantlyArabic(form.description) ? 'rtl' : 'auto'"
+                                    class="af-description w-full border-0 border-b border-transparent bg-transparent p-0 text-base text-slate-500 transition focus:border-indigo-500 sm:text-lg"
+                                    :style="{ fontFamily: form.settings.answerFont ?? 'inherit' }"
+                                    placeholder="Deskripsi ujian"
+                                    label="Deskripsi ujian"
+                                    :max-length="DESCRIPTION_MAX_CHARACTERS"
+                                    numbering
+                                    @update:model-value="markChanged('Deskripsi diperbarui')"
+                                />
+                                <template #footer>
+                                    <span
+                                        :class="[
+                                            'text-xs tabular-nums',
+                                            descriptionLength >= DESCRIPTION_MAX_CHARACTERS ? 'font-semibold text-rose-600' : 'text-slate-400',
+                                        ]"
+                                        aria-live="polite"
+                                        data-testid="description-counter"
+                                    >
+                                        {{ descriptionLength }}/{{ DESCRIPTION_MAX_CHARACTERS }} karakter
+                                    </span>
+                                </template>
+                            </CollapsibleContent>
                         </div>
                     </section>
 
                     <TransitionGroup
+                        ref="questionList"
                         tag="div"
                         class="space-y-4"
                         move-class="motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out"
@@ -2402,17 +2735,13 @@ watch(
                             />
                         </div>
                         <section
-                            :draggable="draggableQuestionId === question.id"
+                            data-reorder-card
                             :class="[
                                 'af-card relative overflow-visible rounded-2xl border border-slate-300 bg-white shadow-sm transition duration-200 hover:shadow-md',
                                 isContentItem(question) ? 'af-section' : 'af-question',
-                                draggedQuestionId === question.id ? 'scale-[0.99] opacity-60' : '',
+                                reorderingIndex === itemIndex ? 'opacity-40' : '',
                             ]"
                             @click="activeQuestionId = question.id"
-                            @dragstart="handleDragStart(question, $event)"
-                            @dragover.prevent
-                            @drop="handleDrop(question, $event)"
-                            @dragend="handleDragEnd"
                         >
                             <!-- Like Google Forms: the section label on top of its card -->
                             <div
@@ -2430,17 +2759,18 @@ watch(
                                 <!-- A section or a "title and description": a title and a description only -->
                                 <template v-if="isContentItem(question)">
                                     <div class="col-span-full" data-testid="content-item">
-                                        <div
+                                        <button
+                                            type="button"
                                             data-drag-handle
-                                            class="mx-auto mb-2 flex w-12 cursor-grab justify-center gap-1.5 py-1 text-slate-300 select-none hover:text-slate-500 active:cursor-grabbing"
-                                            title="Tahan dan geser untuk memindahkan"
-                                            @mousedown="enableCardDrag(question.id)"
-                                            @mouseenter="enableCardDrag(question.id)"
-                                            @mouseleave="disableCardDrag"
-                                            @mouseup="disableCardDrag"
+                                            :aria-label="question.type === 'Section' ? 'Pindahkan bagian' : 'Pindahkan judul'"
+                                            class="mx-auto mb-2 flex w-12 cursor-grab touch-none justify-center gap-1.5 py-1 text-slate-300 select-none [-webkit-touch-callout:none] hover:text-slate-500 active:cursor-grabbing"
+                                            title="Tahan lalu geser untuk memindahkan (atau tombol panah atas/bawah)"
+                                            @pointerdown="startReorder(itemIndex, $event)"
+                                            @keydown="reorderByKey(itemIndex, $event)"
+                                            @contextmenu.prevent
                                         >
                                             <span v-for="dot in 6" :key="dot" class="h-1 w-1 rounded-full bg-current"></span>
-                                        </div>
+                                        </button>
                                         <RichTextInput
                                             v-model="question.title"
                                             :multiline="false"
@@ -2485,6 +2815,18 @@ watch(
                                                     @click.stop="deleteQuestion(question)"
                                                 >
                                                     <Trash2 class="h-5 w-5" />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    data-drag-handle
+                                                    :aria-label="question.type === 'Section' ? 'Pindahkan bagian' : 'Pindahkan judul'"
+                                                    class="-mx-1 cursor-grab touch-none rounded-lg p-1 text-slate-500 transition select-none [-webkit-touch-callout:none] hover:bg-slate-100 hover:text-slate-800 active:cursor-grabbing"
+                                                    title="Tahan lalu geser untuk memindahkan (atau tombol panah atas/bawah)"
+                                                    @pointerdown="startReorder(itemIndex, $event)"
+                                                    @keydown="reorderByKey(itemIndex, $event)"
+                                                    @contextmenu.prevent
+                                                >
+                                                    <MoreVertical class="h-5 w-5" />
                                                 </button>
                                             </span>
                                         </div>
@@ -2542,6 +2884,15 @@ watch(
                                                 <span v-if="question.answer" class="mt-2 block whitespace-pre-line text-slate-700">
                                                     <strong>Contoh jawaban / rubrik:</strong> {{ question.answer }}
                                                 </span>
+                                            </div>
+
+                                            <!-- Jawaban Suara: graded by listening, no key -->
+                                            <div
+                                                v-else-if="question.type === 'Voice answer'"
+                                                class="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs font-medium leading-relaxed text-slate-500"
+                                            >
+                                                🎙️ Pertanyaan bertipe <strong>Jawaban Suara</strong> dinilai manual: dengarkan rekaman tiap siswa di tab
+                                                Jawaban, lalu beri poin. Tidak ada kunci jawaban otomatis.
                                             </div>
 
                                             <!-- Multiple choice / Checkboxes / Drop-down Kunci Jawaban -->
@@ -2720,22 +3071,18 @@ watch(
                                 <template v-else>
                                     <!-- NORMAL EDIT MODE -->
                                     <div>
-                                        <div
+                                        <button
+                                            type="button"
                                             data-drag-handle
-                                            class="mx-auto mb-3 flex w-12 cursor-grab justify-center gap-1.5 py-1 text-slate-300 select-none hover:text-slate-500 active:cursor-grabbing"
-                                            title="Tahan dan geser untuk memindahkan urutan soal"
-                                            @mousedown="enableCardDrag(question.id)"
-                                            @mouseenter="enableCardDrag(question.id)"
-                                            @mouseleave="disableCardDrag"
-                                            @mouseup="disableCardDrag"
+                                            aria-label="Pindahkan soal"
+                                            class="mx-auto mb-3 flex w-12 cursor-grab touch-none justify-center gap-1.5 py-1 text-slate-300 select-none [-webkit-touch-callout:none] hover:text-slate-500 active:cursor-grabbing"
+                                            title="Tahan lalu geser untuk memindahkan soal (atau tombol panah atas/bawah)"
+                                            @pointerdown="startReorder(itemIndex, $event)"
+                                            @keydown="reorderByKey(itemIndex, $event)"
+                                            @contextmenu.prevent
                                         >
-                                            <span class="h-1 w-1 rounded-full bg-current"></span>
-                                            <span class="h-1 w-1 rounded-full bg-current"></span>
-                                            <span class="h-1 w-1 rounded-full bg-current"></span>
-                                            <span class="h-1 w-1 rounded-full bg-current"></span>
-                                            <span class="h-1 w-1 rounded-full bg-current"></span>
-                                            <span class="h-1 w-1 rounded-full bg-current"></span>
-                                        </div>
+                                            <span v-for="dot in 6" :key="dot" class="h-1 w-1 rounded-full bg-current"></span>
+                                        </button>
 
                                         <!-- Toolbar of the formula and Teks Arab (RTL) add-ons, only with one of them installed -->
                                         <FormulaArabicToolbar
@@ -2793,11 +3140,11 @@ watch(
                                             >
                                                 <div class="mb-2.5 flex items-center justify-between">
                                                     <span class="text-xs font-bold uppercase tracking-wider text-slate-500">
-                                                        {{ media.type === 'image' ? 'Gambar Soal' : 'Video Soal' }}
+                                                        {{ media.type === 'image' ? 'Gambar Soal' : media.type === 'audio' ? 'Audio Soal' : 'Video Soal' }}
                                                     </span>
                                                     <div class="flex items-center gap-2">
                                                         <button
-                                                            v-if="media.url"
+                                                            v-if="media.url && media.type !== 'audio'"
                                                             type="button"
                                                             class="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
                                                             title="Buka Layar Penuh & Zoom"
@@ -2820,6 +3167,66 @@ watch(
                                                     </div>
                                                 </div>
 
+                                                <!-- Audio: recorded here or a sound file, compressed by the server; played up to N times -->
+                                                <div v-if="media.type === 'audio'" class="space-y-3" data-testid="question-audio-editor">
+                                                    <template v-if="media.url">
+                                                        <AudioPlayer :src="media.url" :duration="media.duration" label="audio soal" />
+                                                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                                            <div class="flex flex-wrap items-center gap-1">
+                                                                <span class="mr-1 font-bold text-slate-500">Batas putar siswa:</span>
+                                                                <button
+                                                                    v-for="plays in AUDIO_PLAY_LIMITS"
+                                                                    :key="plays"
+                                                                    type="button"
+                                                                    :class="[
+                                                                        'rounded-lg px-2.5 py-1 font-bold transition',
+                                                                        (media.maxPlays ?? 0) === plays
+                                                                            ? 'bg-indigo-600 text-white shadow-xs'
+                                                                            : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100',
+                                                                    ]"
+                                                                    @click.stop="setAudioPlayLimit(media, plays)"
+                                                                >
+                                                                    {{ plays === 0 ? 'Bebas' : `${plays}×` }}
+                                                                </button>
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                class="rounded-lg px-2.5 py-1 font-bold text-indigo-700 transition hover:bg-indigo-50"
+                                                                @click.stop="replaceQuestionAudio(media)"
+                                                            >
+                                                                Ganti suara
+                                                            </button>
+                                                        </div>
+                                                        <p class="text-[11px] leading-relaxed text-slate-500">
+                                                            <template v-if="(media.maxPlays ?? 0) > 0"
+                                                                >Seperti tes TOEFL: siswa hanya bisa memutar {{ media.maxPlays }}× dan tidak bisa menggeser audio;
+                                                                jeda tetap boleh.</template
+                                                            >
+                                                            <template v-else>Siswa bisa memutar, menjeda dan menggeser audio sesukanya.</template>
+                                                            <span v-if="compressionNote[media.url]" class="font-semibold text-emerald-700">
+                                                                {{ compressionNote[media.url] }}.</span
+                                                            >
+                                                        </p>
+                                                        <input
+                                                            v-model="media.caption"
+                                                            type="text"
+                                                            maxlength="200"
+                                                            placeholder="Keterangan audio (opsional), mis. Percakapan 1"
+                                                            class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-indigo-500"
+                                                            @input="markChanged('Keterangan audio diperbarui')"
+                                                        />
+                                                    </template>
+                                                    <AudioUpload
+                                                        v-else
+                                                        :busy="Boolean(media.isUploading)"
+                                                        :progress="media.uploadProgress ?? null"
+                                                        :error="media.uploadError"
+                                                        label="Upload suara soal"
+                                                        @picked="handleQuestionAudio(question, media, $event)"
+                                                    />
+                                                </div>
+
+                                                <template v-else>
                                                 <!-- Source Selector Tabs -->
                                                 <div class="mb-3 flex gap-2 rounded-xl bg-slate-200/50 p-1 text-[10px] font-bold">
                                                     <button
@@ -2977,7 +3384,7 @@ watch(
                                                         >
                                                             <!-- Floating Hover Badge for Fullscreen Zoom -->
                                                             <div class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/25 opacity-0 transition group-hover:opacity-100">
-                                                                <span class="inline-flex items-center gap-1.5 rounded-full bg-slate-900/85 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-xs">
+                                                                <span class="inline-flex items-center gap-1.5 rounded-full bg-slate-950/85 px-3.5 py-1.5 text-xs font-bold text-white shadow-lg backdrop-blur-xs">
                                                                     <ZoomIn class="h-4 w-4" />
                                                                     Klik untuk layar penuh & zoom
                                                                 </span>
@@ -3004,6 +3411,7 @@ watch(
                                                         </div>
                                                     </div>
                                                 </div>
+                                                </template>
                                             </div>
                                         </div>
 
@@ -3034,6 +3442,37 @@ watch(
                                                 Siswa mengunggah foto atau berkas (PDF, Word, Excel, PowerPoint), paling besar
                                                 {{ form.settings.maxUploadSize ?? 20 }} MB per berkas. Jawabannya dinilai guru di tab Jawaban.
                                             </p>
+                                        </div>
+
+                                        <div
+                                            v-else-if="question.type === 'Voice answer'"
+                                            class="space-y-3 rounded-xl border border-dashed border-rose-200 bg-rose-50/40 p-4"
+                                            data-testid="voice-answer-editor"
+                                        >
+                                            <p class="flex items-start gap-2 text-sm text-slate-600">
+                                                <Mic class="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+                                                <span
+                                                    >Siswa menjawab dengan suara, seperti bagian speaking tes TOEFL: merekam dengan aplikasi perekam suara di
+                                                    HP, lalu meng-upload file rekamannya. Suara dikompres otomatis dan dinilai guru di tab Jawaban.</span
+                                                >
+                                            </p>
+                                            <div class="flex flex-wrap items-center gap-1 text-xs">
+                                                <span class="mr-1 font-bold text-slate-500">Lama rekaman paling lama:</span>
+                                                <button
+                                                    v-for="seconds in VOICE_ANSWER_DURATIONS"
+                                                    :key="seconds"
+                                                    type="button"
+                                                    :class="[
+                                                        'rounded-lg px-2.5 py-1 font-bold transition',
+                                                        (question.maxDuration ?? 0) === seconds
+                                                            ? 'bg-rose-600 text-white shadow-xs'
+                                                            : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100',
+                                                    ]"
+                                                    @click.stop="setVoiceAnswerDuration(question, seconds)"
+                                                >
+                                                    {{ seconds === 0 ? 'Tanpa batas' : durationLabel(seconds) }}
+                                                </button>
+                                            </div>
                                         </div>
 
                                         <div
@@ -3200,10 +3639,29 @@ watch(
                                                             class="min-w-0 flex-1 border-b border-slate-200 bg-transparent py-0.5 text-xs focus:border-indigo-500"
                                                             @update:model-value="markChanged('Label kolom diperbarui')"
                                                         />
+                                                        <label
+                                                            v-if="canScoreChoices(question)"
+                                                            class="flex shrink-0 items-center gap-1 text-[11px] font-bold text-slate-500"
+                                                            data-testid="column-score"
+                                                        >
+                                                            Skor
+                                                            <input
+                                                                type="number"
+                                                                min="0"
+                                                                max="100"
+                                                                inputmode="numeric"
+                                                                :value="choiceScore(question, cIndex) ?? ''"
+                                                                :aria-label="`Skor kolom ${cIndex + 1}`"
+                                                                placeholder="0"
+                                                                class="h-7 w-14 rounded-md border border-slate-300 px-1.5 text-center text-xs font-bold text-slate-800 focus:border-indigo-500 focus:ring-indigo-500"
+                                                                @click.stop
+                                                                @input="setChoiceScore(question, cIndex, ($event.target as HTMLInputElement).value)"
+                                                            />
+                                                        </label>
                                                         <button
                                                             type="button"
                                                             class="px-1 text-xs font-bold text-slate-400 hover:text-red-500"
-                                                            @click="question.columns.splice(cIndex, 1)"
+                                                            @click="removeGridColumn(question, cIndex)"
                                                         >
                                                             x
                                                         </button>
@@ -3217,9 +3675,17 @@ watch(
                                                     </button>
                                                 </div>
                                             </div>
+                                            <div
+                                                v-if="canScoreChoices(question)"
+                                                class="rounded-2xl border border-indigo-100 bg-indigo-50/70 p-3 text-xs text-indigo-900"
+                                                data-testid="choice-score-summary"
+                                            >
+                                                <span class="font-bold">Angket berskor:</span> tiap baris mendapat skor kolom yang dipilih; skor tertinggi
+                                                {{ maxChoiceScore(question) }}.
+                                            </div>
                                             <!-- Preview of correct answers in Grid -->
                                             <div
-                                                v-if="form.settings.isQuiz && question.answer && Object.keys(question.answer).length"
+                                                v-else-if="form.settings.isQuiz && question.answer && Object.keys(question.answer).length"
                                                 class="space-y-1 rounded-2xl border border-emerald-100 bg-emerald-50/70 p-3 text-xs text-emerald-800"
                                             >
                                                 <span class="block font-bold">Kunci jawaban benar:</span>
@@ -3254,13 +3720,13 @@ watch(
                                                     :class="[
                                                         'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center border-2 transition',
                                                         question.type === 'Checkboxes' ? 'rounded' : 'rounded-full',
-                                                        form.settings.isQuiz && isCorrectAnswer(question, optionIndex)
+                                                        form.settings.isQuiz && !canScoreChoices(question) && isCorrectAnswer(question, optionIndex)
                                                             ? 'border-emerald-500 bg-emerald-500 text-white shadow-sm'
                                                             : 'border-slate-300 bg-white',
                                                     ]"
                                                 >
                                                     <Check
-                                                        v-if="form.settings.isQuiz && isCorrectAnswer(question, optionIndex)"
+                                                        v-if="form.settings.isQuiz && !canScoreChoices(question) && isCorrectAnswer(question, optionIndex)"
                                                         class="h-3.5 w-3.5 text-white"
                                                     />
                                                 </span>
@@ -3289,6 +3755,34 @@ watch(
                                                         <span class="text-[10px] font-bold text-indigo-500">Pratinjau:</span>
                                                         <RichContent :content="question.options[optionIndex]" />
                                                     </div>
+                                                    <!-- The sound of this choice: played beside it on the exam page -->
+                                                    <div
+                                                        v-if="canHaveOptionAudio(question) && optionAudioOf(question, optionIndex)"
+                                                        class="flex items-center gap-2"
+                                                        data-testid="option-audio"
+                                                    >
+                                                        <AudioPlayer
+                                                            compact
+                                                            :src="optionAudioOf(question, optionIndex)!.url"
+                                                            :duration="optionAudioOf(question, optionIndex)!.duration"
+                                                            :label="`audio pilihan ${optionIndex + 1}`"
+                                                        />
+                                                        <button
+                                                            type="button"
+                                                            class="rounded-lg px-2 py-1 text-xs font-bold text-rose-600 transition hover:bg-rose-50"
+                                                            @click.stop="removeOptionAudio(question, optionIndex)"
+                                                        >
+                                                            Hapus suara
+                                                        </button>
+                                                    </div>
+                                                    <AudioUpload
+                                                        v-else-if="canHaveOptionAudio(question) && openOptionAudioKey === optionAudioKey(question, optionIndex)"
+                                                        compact
+                                                        :busy="optionAudioState[optionAudioKey(question, optionIndex)]?.busy ?? false"
+                                                        :progress="optionAudioState[optionAudioKey(question, optionIndex)]?.progress ?? null"
+                                                        :error="optionAudioState[optionAudioKey(question, optionIndex)]?.error ?? ''"
+                                                        @picked="handleOptionAudio(question, optionIndex, $event)"
+                                                    />
                                                     <!-- "Buka bagian berdasarkan jawaban": where this option sends the student -->
                                                     <div
                                                         v-if="question.branching && canSendByAnswer(question)"
@@ -3304,6 +3798,42 @@ watch(
                                                         />
                                                     </div>
                                                 </div>
+                                                <label
+                                                    v-if="canScoreChoices(question)"
+                                                    class="flex shrink-0 items-center gap-1.5 text-xs font-bold text-slate-500"
+                                                    data-testid="option-score"
+                                                >
+                                                    {{ isScoreEntry(question) ? 'Maks.' : 'Skor' }}
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        max="100"
+                                                        inputmode="numeric"
+                                                        :value="choiceScore(question, optionIndex) ?? ''"
+                                                        :aria-label="`${isScoreEntry(question) ? 'Skor maksimal' : 'Skor'} pilihan ${optionIndex + 1}`"
+                                                        placeholder="0"
+                                                        class="h-9 w-16 rounded-lg border border-slate-300 px-2 text-center text-sm font-bold text-slate-800 focus:border-indigo-500 focus:ring-indigo-500"
+                                                        @click.stop
+                                                        @input="setChoiceScore(question, optionIndex, ($event.target as HTMLInputElement).value)"
+                                                    />
+                                                </label>
+                                                <button
+                                                    v-if="canHaveOptionAudio(question) && !optionAudioOf(question, optionIndex)"
+                                                    type="button"
+                                                    :class="[
+                                                        'mt-0.5 rounded-full p-1.5 transition',
+                                                        openOptionAudioKey === optionAudioKey(question, optionIndex)
+                                                            ? 'bg-rose-50 text-rose-600'
+                                                            : 'text-slate-400 hover:bg-slate-100 hover:text-rose-600',
+                                                    ]"
+                                                    :aria-label="`Tambah suara pilihan ${optionIndex + 1}`"
+                                                    :aria-expanded="openOptionAudioKey === optionAudioKey(question, optionIndex)"
+                                                    title="Tambah suara (upload file suara)"
+                                                    data-testid="option-audio-toggle"
+                                                    @click.stop="toggleOptionAudio(question, optionIndex)"
+                                                >
+                                                    <Music class="h-4 w-4" />
+                                                </button>
                                                 <button
                                                     type="button"
                                                     class="mt-0.5 rounded-full px-2 text-slate-400 transition hover:bg-slate-100 hover:text-red-500"
@@ -3313,7 +3843,41 @@ watch(
                                                 </button>
                                             </div>
                                             <div
-                                                v-if="form.settings.isQuiz && optionQuestionTypes.includes(question.type)"
+                                                v-if="canScoreChoices(question)"
+                                                class="rounded-2xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 text-xs text-indigo-900"
+                                                data-testid="choice-score-summary"
+                                            >
+                                                <template v-if="isScoreEntry(question)">
+                                                    <span class="font-bold">Skor diisi pewawancara:</span> angka tiap pilihan adalah skor maksimalnya. Saat
+                                                    wawancara, setiap pilihan yang dipilih memunculkan kotak skor 0 sampai maksimal itu (boleh desimal,
+                                                    misalnya 4,5). Skor soal ini paling tinggi {{ maxChoiceScore(question) }}.
+                                                </template>
+                                                <template v-else>
+                                                    <span class="font-bold">Angket berskor:</span> skor tertinggi {{ maxChoiceScore(question) }}. Tidak ada
+                                                    jawaban benar atau salah; pilihan tanpa skor bernilai 0.
+                                                </template>
+                                                <label
+                                                    v-if="canTypeScores(question)"
+                                                    class="mt-2.5 flex cursor-pointer items-start gap-2 border-t border-indigo-100 pt-2.5 font-semibold text-indigo-900"
+                                                    data-testid="score-entry-toggle"
+                                                >
+                                                    <input
+                                                        type="checkbox"
+                                                        class="mt-0.5 h-4 w-4 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                                                        :checked="isScoreEntry(question)"
+                                                        @click.stop
+                                                        @change="setScoreEntry(question, ($event.target as HTMLInputElement).checked)"
+                                                    />
+                                                    <span>
+                                                        Skor diisi pewawancara
+                                                        <span class="block font-normal text-indigo-800/80"
+                                                            >Pewawancara mengetik skor tiap pilihan yang dipilih, 0 sampai skor maksimal pilihan itu.</span
+                                                        >
+                                                    </span>
+                                                </label>
+                                            </div>
+                                            <div
+                                                v-else-if="form.settings.isQuiz && optionQuestionTypes.includes(question.type)"
                                                 class="rounded-2xl border border-emerald-100 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-800"
                                             >
                                                 <span class="font-bold">Jawaban benar:</span>
@@ -3479,7 +4043,7 @@ watch(
                                             </button>
                                             <span class="hidden h-8 border-l border-slate-200 sm:block"></span>
                                             <button
-                                                v-if="form.settings.isQuiz"
+                                                v-if="form.settings.isQuiz && !canScoreChoices(question)"
                                                 type="button"
                                                 class="flex shrink-0 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-700 shadow-sm transition hover:bg-indigo-100"
                                                 @click.stop="editingAnswerKeyQuestionId = question.id"
@@ -3487,7 +4051,7 @@ watch(
                                                 <Key class="h-3.5 w-3.5" />
                                                 Kunci<span class="hidden sm:inline">Jawaban</span>
                                             </button>
-                                            <span v-if="form.settings.isQuiz" class="hidden h-8 border-l border-slate-200 sm:block"></span>
+                                            <span v-if="form.settings.isQuiz && !canScoreChoices(question)" class="hidden h-8 border-l border-slate-200 sm:block"></span>
                                             <span class="flex items-center gap-2">
                                                 <span class="text-sm font-medium">Wajib</span>
                                                 <button
@@ -3507,7 +4071,18 @@ watch(
                                                     />
                                                 </button>
                                             </span>
-                                            <MoreVertical class="hidden h-6 w-6 sm:block" />
+                                            <button
+                                                type="button"
+                                                data-drag-handle
+                                                aria-label="Pindahkan soal"
+                                                class="-mx-1 cursor-grab touch-none rounded-lg p-1 text-slate-500 transition select-none [-webkit-touch-callout:none] hover:bg-slate-100 hover:text-slate-800 active:cursor-grabbing"
+                                                title="Tahan lalu geser untuk memindahkan soal (atau tombol panah atas/bawah)"
+                                                @pointerdown="startReorder(itemIndex, $event)"
+                                                @keydown="reorderByKey(itemIndex, $event)"
+                                                @contextmenu.prevent
+                                            >
+                                                <MoreVertical class="h-6 w-6" />
+                                            </button>
                                         </div>
                                     </div>
                                 </template>
@@ -3556,6 +4131,17 @@ watch(
                                     >
                                         <Video class="h-5 w-5" />
                                     </button>
+                                    <button
+                                        v-if="!isContentItem(question)"
+                                        type="button"
+                                        aria-label="Tambah audio (upload file suara)"
+                                        title="Tambah audio (upload file suara)"
+                                        class="tool-button"
+                                        data-testid="add-audio"
+                                        @click.stop="addMediaToActiveQuestion('audio')"
+                                    >
+                                        <Music class="h-5 w-5" />
+                                    </button>
                                     <button type="button" aria-label="Tambah bagian" class="tool-button" @click.stop="addSection">
                                         <PanelTop class="h-5 w-5" />
                                     </button>
@@ -3564,6 +4150,28 @@ watch(
                         </section>
                         </template>
                     </TransitionGroup>
+
+                    <!-- Moving a card: where it lands, and the card that follows the pointer -->
+                    <Teleport to="body">
+                        <div
+                            v-if="reorderLine"
+                            class="pointer-events-none fixed z-[60] h-1 -translate-y-1/2 rounded-full bg-blue-500 shadow-[0_0_0_3px_rgba(59,130,246,0.25)]"
+                            :style="{ top: `${reorderLine.top}px`, left: `${reorderLine.left}px`, width: `${reorderLine.width}px` }"
+                            data-testid="reorder-line"
+                        ></div>
+                        <div
+                            v-if="reorderGhost && reorderGhostText"
+                            class="pointer-events-none fixed z-[61] flex h-16 items-center gap-3 rounded-2xl border border-blue-300 bg-white/95 px-4 shadow-2xl ring-2 ring-blue-500/30"
+                            :style="{ top: `${reorderGhost.top}px`, left: `${reorderGhost.left}px`, width: `${reorderGhost.width}px` }"
+                            data-testid="reorder-ghost"
+                        >
+                            <MoreVertical class="h-5 w-5 shrink-0 text-blue-600" />
+                            <span class="min-w-0">
+                                <span class="block text-xs font-bold text-blue-700">{{ reorderGhostText.label }}</span>
+                                <span class="block truncate text-sm text-slate-800">{{ reorderGhostText.title }}</span>
+                            </span>
+                        </div>
+                    </Teleport>
                     <div v-if="hasManySections" class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 px-2 text-sm text-slate-600" data-testid="after-section">
                         <CornerDownRight class="h-4 w-4 shrink-0 text-slate-400" />
                         <span class="af-on-page font-semibold">Setelah bagian {{ editorSections.length }}</span>
@@ -3634,6 +4242,17 @@ watch(
                                     @click="copyShareUrl"
                                 >
                                     {{ shareUrl }}
+                                </button>
+                                <button
+                                    v-if="onlineShareUrl"
+                                    type="button"
+                                    class="mt-1 flex max-w-full items-center gap-1.5 text-left text-xs font-bold text-emerald-700"
+                                    :title="`Salin tautan online: ${onlineShareUrl}`"
+                                    data-testid="online-share-card"
+                                    @click="copyOnlineShareUrl"
+                                >
+                                    <Globe class="h-3.5 w-3.5 shrink-0" />
+                                    <span class="truncate">Online: {{ onlineShareUrl }}</span>
                                 </button>
                             </div>
                         </div>
@@ -3719,7 +4338,12 @@ watch(
                         <DeliveryQualityCard v-if="quizForm?.responses?.delivery?.attempts" :delivery="quizForm.responses.delivery" />
 
                         <!-- Rekapitulasi Nilai Siswa: every column sortable, A–Z initials like Moodle -->
-                        <GradebookTable :rows="gradebook" :max-score="maxScore" :export-url="exportResponsesUrl" />
+                        <GradebookTable
+                            :rows="gradebook"
+                            :max-score="maxScore"
+                            :scored-questionnaire="isOptionScoring"
+                            :interview="isInterview"
+                        />
 
                         <ItemAnalysisPanel
                             v-if="itemAnalysis"
@@ -3730,7 +4354,7 @@ watch(
                         />
                         <!-- The analysis is an add-on: a quiet pointer when it is not on for this exam -->
                         <div
-                            v-else-if="responseCount && itemAnalysisAddon"
+                            v-else-if="responseCount && itemAnalysisAddon && !isOptionScoring"
                             class="mt-6 flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/40 px-4 py-3"
                         >
                             <Puzzle class="h-5 w-5 shrink-0 text-indigo-500" />
@@ -3752,7 +4376,7 @@ watch(
 
                         <MisconceptionPanel v-if="misconceptionMap && responseCount" :map="misconceptionMap" />
                         <div
-                            v-else-if="responseCount && misconceptionAddon && form.settings.isQuiz !== false"
+                            v-else-if="responseCount && misconceptionAddon && form.settings.isQuiz !== false && !isOptionScoring"
                             class="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/40 px-4 py-3"
                         >
                             <Puzzle class="h-5 w-5 shrink-0 text-indigo-500" />
@@ -3774,7 +4398,7 @@ watch(
 
                         <RemedialPanel v-if="remedialOverview && responseCount" :overview="remedialOverview" />
                         <div
-                            v-else-if="responseCount && remedialAddon"
+                            v-else-if="responseCount && remedialAddon && !isOptionScoring"
                             class="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-dashed border-indigo-200 bg-indigo-50/40 px-4 py-3"
                         >
                             <Puzzle class="h-5 w-5 shrink-0 text-indigo-500" />
@@ -3888,6 +4512,66 @@ watch(
                                         :class="[
                                             'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
                                             form.settings.isQuiz ? 'left-5' : '-left-1',
+                                        ]"
+                                    ></span>
+                                </button>
+                            </div>
+
+                            <!-- Angket berskor: like an interview sheet, each answer has its own score -->
+                            <div
+                                v-if="form.settings.isQuiz"
+                                class="-mt-4 flex items-center justify-between gap-4 pb-8 sm:-mt-8 sm:gap-6 sm:px-11 sm:pb-16"
+                                data-testid="option-scoring-setting"
+                            >
+                                <div>
+                                    <h3 class="text-base font-normal text-slate-950 sm:text-xl">Angket berskor</h3>
+                                    <p class="mt-1 text-sm text-slate-600 sm:mt-2 sm:text-lg">
+                                        Tiap pilihan jawaban diberi skor sendiri (misalnya A = 3, B = 2, C = 1) dan hasilnya dijumlahkan. Tidak ada jawaban
+                                        benar atau salah, cocok untuk angket dan wawancara.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-label="Angket berskor"
+                                    :aria-checked="Boolean(form.settings.optionScoring)"
+                                    :class="['relative h-5 w-11 shrink-0 rounded-full transition', form.settings.optionScoring ? 'bg-indigo-500' : 'bg-slate-300']"
+                                    @click="toggleSetting('optionScoring')"
+                                >
+                                    <span
+                                        :class="[
+                                            'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
+                                            form.settings.optionScoring ? 'left-5' : '-left-1',
+                                        ]"
+                                    ></span>
+                                </button>
+                            </div>
+
+                            <!-- Mode pewawancara: one questionnaire filled for every candidate in turn -->
+                            <div
+                                v-if="isOptionScoring"
+                                class="-mt-4 flex items-center justify-between gap-4 pb-8 sm:-mt-8 sm:gap-6 sm:px-11 sm:pb-16"
+                                data-testid="interview-mode-setting"
+                            >
+                                <div>
+                                    <h3 class="text-base font-normal text-slate-950 sm:text-xl">Mode pewawancara</h3>
+                                    <p class="mt-1 text-sm text-slate-600 sm:mt-2 sm:text-lg">
+                                        Penguji mengisi angket untuk setiap calon secara bergantian. Sebelum mulai, penguji menulis nama calon, nomor pendaftaran dan
+                                        asal sekolah. Satu akun bisa mengisi berkali-kali; setiap isian tercatat atas nama calonnya.
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    role="switch"
+                                    aria-label="Mode pewawancara"
+                                    :aria-checked="Boolean(form.settings.interviewMode)"
+                                    :class="['relative h-5 w-11 shrink-0 rounded-full transition', form.settings.interviewMode ? 'bg-indigo-500' : 'bg-slate-300']"
+                                    @click="toggleSetting('interviewMode')"
+                                >
+                                    <span
+                                        :class="[
+                                            'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
+                                            form.settings.interviewMode ? 'left-5' : '-left-1',
                                         ]"
                                     ></span>
                                 </button>
@@ -4027,6 +4711,39 @@ watch(
                                                 >
                                             </div>
                                         </label>
+                                    </div>
+
+                                    <!-- Public: on the students' Beranda, or opened by its link only -->
+                                    <div
+                                        v-if="!isCohortRestricted"
+                                        class="mt-5 flex max-w-xl items-center justify-between gap-4 rounded-2xl border border-slate-200 p-4"
+                                        data-testid="listed-for-students-setting"
+                                    >
+                                        <div>
+                                            <p class="text-base font-bold text-slate-900">Tampilkan di Beranda siswa</p>
+                                            <p class="mt-0.5 text-sm text-slate-500">
+                                                {{
+                                                    form.settings.listedForStudents
+                                                        ? 'Siswa melihat formulir ini di daftar ujian Beranda mereka.'
+                                                        : 'Tersembunyi dari Beranda siswa: hanya bisa dibuka lewat tautan, misalnya untuk tes wawancara.'
+                                                }}
+                                            </p>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            role="switch"
+                                            aria-label="Tampilkan di Beranda siswa"
+                                            :aria-checked="Boolean(form.settings.listedForStudents)"
+                                            :class="['relative h-5 w-11 shrink-0 rounded-full transition', form.settings.listedForStudents ? 'bg-indigo-500' : 'bg-slate-300']"
+                                            @click="toggleSetting('listedForStudents')"
+                                        >
+                                            <span
+                                                :class="[
+                                                    'absolute top-1/2 h-8 w-8 -translate-y-1/2 rounded-full bg-white shadow-md transition',
+                                                    form.settings.listedForStudents ? 'left-5' : '-left-1',
+                                                ]"
+                                            ></span>
+                                        </button>
                                     </div>
 
                                     <!-- Guests' identity when public -->
@@ -4542,6 +5259,10 @@ watch(
                         @toggle="(on) => examTokenAddon && setAddonForExam(examTokenAddon, on)"
                         @open-gallery="isAddonGalleryOpen = true"
                     />
+                    <ExtendTimeCard
+                        v-if="quizForm?.id && (Number(form.settings.timeLimit) > 0 || form.settings.schedule?.closesAt)"
+                        :url="`/forms/${quizForm.id}/sessions/extend-time`"
+                    />
                     <ClassMapPanel v-if="quizForm?.classMapUrl" :url="quizForm.classMapUrl" :busy-ids="unlockingIds" @unlock="unlockFromClassMap" />
                     <UnlockRequestsPanel
                         :unlock-requests="unlockRequests"
@@ -4572,7 +5293,9 @@ watch(
                     <img :src="activeDesign.logo" alt="Logo" class="af-logo" />
                 </div>
                 <h3 :class="['text-3xl font-semibold', activeDesign ? 'af-title' : '']"><RichContent :content="form.title" /></h3>
-                <RichContent v-if="form.description" :content="form.description" as="p" class="mt-2 text-slate-500" />
+                <CollapsibleContent v-if="form.description" class="mt-2">
+                    <RichContent :content="form.description" as="p" lists class="text-slate-500" />
+                </CollapsibleContent>
                 <div class="mt-6 space-y-5">
                     <div
                         v-for="question in form.questions"
@@ -4586,10 +5309,10 @@ watch(
                             <RichContent :content="question.title" class="flex-1" />
                             <span v-if="question.required" class="ml-1 text-red-500">*</span>
                             <span
-                                v-if="form.settings.isQuiz && question.points"
+                                v-if="form.settings.isQuiz && (canScoreChoices(question) ? maxChoiceScore(question) : question.points)"
                                 class="ml-2 rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700"
                             >
-                                {{ question.points }} Poin
+                                {{ canScoreChoices(question) ? `Skor maks. ${maxChoiceScore(question)}` : `${question.points} Poin` }}
                             </span>
                         </p>
                         <RichContent v-if="question.description" :content="question.description" as="p" class="mt-1 text-sm text-slate-500" />
@@ -4614,6 +5337,10 @@ watch(
                                     controls
                                     class="max-h-48 w-full bg-slate-950"
                                 ></video>
+                                <div v-else-if="media.type === 'audio' && media.url" class="p-2">
+                                    <AudioPlayer :src="media.url" :duration="media.duration" :label="media.caption || 'audio soal'" />
+                                    <p v-if="media.caption" class="mt-1 px-1 text-xs italic text-slate-500">{{ media.caption }}</p>
+                                </div>
                             </div>
                         </div>
                         <div
@@ -4621,6 +5348,13 @@ watch(
                             class="mt-4 rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500"
                         >
                             Area unggah berkas
+                        </div>
+                        <div
+                            v-else-if="question.type === 'Voice answer'"
+                            class="mt-4 flex items-center gap-2 rounded-xl border border-dashed border-rose-200 bg-rose-50/40 p-4 text-sm text-slate-500"
+                        >
+                            <Mic class="h-4 w-4 text-rose-500" />
+                            Tombol upload suara<template v-if="question.maxDuration"> · paling lama {{ durationLabel(question.maxDuration) }}</template>
                         </div>
                         <input
                             v-else-if="question.type === 'Date'"
@@ -4735,7 +5469,7 @@ watch(
             <section
                 :class="[
                     'max-h-[92vh] w-full space-y-5 overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl',
-                    importSource === 'bank' ? 'max-w-2xl' : 'max-w-lg',
+                    importSource === 'bank' ? 'max-w-2xl' : 'max-w-xl',
                 ]"
             >
                 <div class="flex items-center justify-between">
@@ -4745,7 +5479,7 @@ watch(
                     </button>
                 </div>
 
-                <!-- Segmented Tabs: ExamView (.zip), Word (.docx) and the question bank -->
+                <!-- Segmented Tabs: ExamView (.zip), Moodle XML, Word (.docx) and the question bank -->
                 <div class="flex rounded-2xl bg-slate-100 p-1">
                     <button
                         type="button"
@@ -4757,6 +5491,17 @@ watch(
                     >
                         <Archive class="h-4 w-4" />
                         ExamView (.zip)
+                    </button>
+                    <button
+                        type="button"
+                        :class="[
+                            'flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition',
+                            importSource === 'moodle' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600 hover:text-slate-900',
+                        ]"
+                        @click="importSource = 'moodle'"
+                    >
+                        <GraduationCap class="h-4 w-4" />
+                        Moodle (.xml)
                     </button>
                     <button
                         type="button"
@@ -4814,6 +5559,7 @@ watch(
                             </div>
                             <span class="text-sm font-bold text-slate-800">Klik untuk memilih berkas ZIP</span>
                             <span class="mt-1 text-[11px] text-slate-500">Mendukung .zip Blackboard 6.0 - 7.0 dan 7.1 - 9.0 (maks. 64MB)</span>
+                            <span class="mt-0.5 text-[11px] text-slate-500">Berkas .bnk belum bisa langsung dibaca: ekspor dulu dari ExamView.</span>
                         </div>
 
                         <div
@@ -4836,6 +5582,60 @@ watch(
                             <span class="block font-extrabold">{{ importSummary }}</span>
                             <ul class="max-h-48 list-inside list-disc space-y-1 overflow-y-auto font-medium">
                                 <li v-for="(warning, warningIndex) in importWarnings" :key="`import-warning-${warningIndex}`">{{ warning }}</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Moodle XML Import Tab -->
+                <div v-else-if="importSource === 'moodle'" class="space-y-4">
+                    <div class="space-y-2 rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4 text-xs text-indigo-950">
+                        <span class="block font-bold text-indigo-900">Panduan Ekspor dari Moodle:</span>
+                        <ol class="list-inside list-decimal space-y-1 text-slate-600">
+                            <li>Buka kursus di Moodle, lalu <strong>Bank soal &gt; Ekspor</strong> (Question bank &gt; Export).</li>
+                            <li>Pilih format <strong>Moodle XML format</strong>, bukan Aiken, GIFT atau XHTML.</li>
+                            <li>Pilih <strong>kategori</strong> soal, lalu klik <strong>Ekspor soal ke berkas</strong>.</li>
+                            <li>Unggah berkas <strong>.xml</strong> hasil ekspor tersebut di bawah ini.</li>
+                        </ol>
+                        <p class="text-slate-600">
+                            Gambar, audio, rumus, kunci jawaban, poin dan umpan balik (menjadi pembahasan) ikut diimpor. Pilihan ganda, benar/salah,
+                            isian, esai, menjodohkan, mengurutkan, rumpang, seret-lepas, Cloze dan calculated didukung.
+                        </p>
+                    </div>
+
+                    <div class="space-y-3">
+                        <label class="block text-xs font-bold uppercase tracking-wider text-slate-600">Unggah Berkas Moodle XML</label>
+                        <div
+                            class="border-slate-250 hover:border-indigo-450 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-slate-50/30 p-6 transition-colors"
+                            @click="moodleFileInput?.click()"
+                        >
+                            <div class="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
+                                <GraduationCap class="h-6 w-6" />
+                            </div>
+                            <span class="text-sm font-bold text-slate-800">Klik untuk memilih berkas XML</span>
+                            <span class="mt-1 text-[11px] text-slate-500">Mendukung .xml hasil ekspor "Moodle XML format" (maks. 64MB)</span>
+                        </div>
+
+                        <div
+                            v-if="isImportingFile"
+                            class="flex items-center justify-center gap-2 rounded-xl bg-indigo-50/50 p-3 text-xs font-bold text-indigo-700"
+                        >
+                            <span class="mb-1 h-4 w-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent"></span>
+                            Sedang memproses soal dan gambar dari Moodle...
+                        </div>
+
+                        <div
+                            v-if="importError"
+                            class="flex gap-2 rounded-xl border border-red-100 bg-red-50/50 p-3.5 text-xs font-semibold text-red-600"
+                        >
+                            <span class="font-extrabold">Gagal:</span>
+                            <span>{{ importError }}</span>
+                        </div>
+
+                        <div v-if="importWarnings.length" class="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+                            <span class="block font-extrabold">{{ importSummary }}</span>
+                            <ul class="max-h-48 list-inside list-disc space-y-1 overflow-y-auto font-medium">
+                                <li v-for="(warning, warningIndex) in importWarnings" :key="`moodle-import-warning-${warningIndex}`">{{ warning }}</li>
                             </ul>
                         </div>
                     </div>
@@ -5214,6 +6014,27 @@ Jawaban: A, C</pre
                     </div>
                     <p v-if="slugWarning" class="mt-2 text-sm font-bold text-red-600">{{ slugWarning }}</p>
                     <p class="mt-1 break-all text-sm font-semibold text-indigo-600">{{ shareUrl }}</p>
+                    <!-- Alamat online: the same exam on the internet, on the address the tunnel has now -->
+                    <div v-if="onlineShareUrl" class="mt-3 border-t border-slate-200 pt-3" data-testid="online-share-link">
+                        <p class="flex items-center gap-1.5 text-sm font-bold text-slate-500">
+                            <Globe class="h-4 w-4 text-emerald-600" />
+                            Tautan online (internet)
+                        </p>
+                        <div class="mt-1.5 flex items-start gap-2">
+                            <p class="min-w-0 flex-1 break-all text-sm font-semibold text-emerald-700">{{ onlineShareUrl }}</p>
+                            <button
+                                type="button"
+                                class="shrink-0 rounded-lg border border-emerald-200 bg-white px-3 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
+                                @click="copyOnlineShareUrl"
+                            >
+                                Salin
+                            </button>
+                        </div>
+                        <p class="mt-1 text-xs text-slate-500">
+                            Untuk siswa di luar jaringan sekolah. Alamatnya berganti bila server dijalankan ulang; ambil yang terbaru dari sini. Ubah
+                            nama tautan? Tekan Simpan tautan dulu.
+                        </p>
+                    </div>
                 </div>
                 <div class="mt-6 flex justify-end gap-3">
                     <button type="button" class="rounded-xl px-4 py-2 font-bold text-slate-600 hover:bg-slate-100" @click="showPublish = false">
@@ -5359,7 +6180,7 @@ Jawaban: A, C</pre
                                         ? 'border-indigo-500 bg-slate-50 ring-2 ring-indigo-500/20'
                                         : 'border-slate-200 hover:bg-slate-50',
                                     pattern.value,
-                                    form.settings.backgroundColorClass ?? 'bg-[#f0efff]',
+                                    form.settings.backgroundColorClass ?? 'bg-canvas-strong',
                                 ]"
                                 @click="
                                     form.settings.backgroundPatternClass = pattern.value;
@@ -5539,12 +6360,13 @@ button[aria-label]::after,
     transform: translateX(-50%);
     white-space: nowrap;
     border-radius: 8px;
-    background: #0f172a;
+    /* A dark tooltip on light looks, a light one on dark looks (palette.js). */
+    background: rgb(var(--c-slate-900));
     padding: 6px 8px;
     font-size: 11px;
     font-weight: 700;
     line-height: 1;
-    color: white;
+    color: rgb(var(--t-inverse));
     box-shadow: 0 10px 25px rgb(15 23 42 / 18%);
     /* Only rendered while shown: a hidden tooltip near the screen edge would widen the page on phones. */
     display: none;

@@ -30,6 +30,11 @@ class QuizForm extends Model
      */
     public const DEFAULT_KKM = 75;
 
+    /**
+     * The most characters of text a form description holds, its formatting not counted.
+     */
+    public const DESCRIPTION_MAX_CHARACTERS = 2000;
+
     public const FOLLOW_UP_REMEDIAL = 'remedial';
 
     public const FOLLOW_UP_ENRICHMENT = 'pengayaan';
@@ -212,6 +217,16 @@ class QuizForm extends Model
     }
 
     /**
+     * The exam page opened by one of the people who edit the exam is a preview (Pratinjau): it can
+     * be closed with "Tutup pratinjau" and is not held to the limit of attempts. Not in Mode
+     * pewawancara, where the interviewer fills the form in for real candidates.
+     */
+    public function isPreviewedBy(?User $user): bool
+    {
+        return ! $this->isInterview() && $this->canBeEditedBy($user);
+    }
+
+    /**
      * Fingerprint of the content the editor saves. The editor sends back the version it started
      * from, so a save made from an outdated copy (another tab or device) cannot overwrite newer
      * questions. Compare versions of models loaded from the database only.
@@ -265,10 +280,49 @@ class QuizForm extends Model
 
     /**
      * Whether an add-on is on for this exam: installed for its owner and not switched off here.
+     * A scored questionnaire has no right or wrong answers, so the add-ons built on them are off.
      */
     public function usesAddon(Addon $addon): bool
     {
+        if ($this->isScoredQuestionnaire() && in_array($addon, [Addon::ItemAnalysis, Addon::Remedial, Addon::Misconception], true)) {
+            return false;
+        }
+
         return app(Addons::class)->isActiveFor($this, $addon);
+    }
+
+    /**
+     * Whether the quiz is a scored questionnaire (Angket berskor), like an interview: each choice
+     * carries its own score and the result is their sum, with no right or wrong answer.
+     */
+    public function isScoredQuestionnaire(): bool
+    {
+        $settings = is_array($this->settings) ? $this->settings : [];
+
+        return ($settings['isQuiz'] ?? true) !== false && ! empty($settings['optionScoring']);
+    }
+
+    /**
+     * Whether a form open to everyone is listed on the students' Beranda. Switched off, it is
+     * opened by its link only (an interview the students need not see); forms for chosen cohorts
+     * or students are listed for them as before.
+     */
+    public function isListedForStudents(): bool
+    {
+        $settings = is_array($this->settings) ? $this->settings : [];
+
+        return ($settings['listedForStudents'] ?? true) !== false;
+    }
+
+    /**
+     * Mode pewawancara: an interviewer fills the scored questionnaire for one candidate after
+     * another, naming each candidate, so every response is a candidate of its own.
+     */
+    public function isInterview(): bool
+    {
+        $settings = is_array($this->settings) ? $this->settings : [];
+
+        return $this->isScoredQuestionnaire() && ! empty($settings['interviewMode']);
     }
 
     /**
@@ -304,6 +358,11 @@ class QuizForm extends Model
      */
     public function maxAttempts(): ?int
     {
+        // An interviewer fills the questionnaire once for every candidate.
+        if ($this->isInterview()) {
+            return null;
+        }
+
         $settings = is_array($this->settings) ? $this->settings : [];
         $maxAttempts = $settings['maxAttempts'] ?? null;
 
@@ -329,10 +388,15 @@ class QuizForm extends Model
     }
 
     /**
-     * The student may not start another attempt: the limit set by the teacher is reached.
+     * The student may not start another attempt: the limit set by the teacher is reached. The
+     * people who edit the exam preview it as often as they like.
      */
     public function hasNoAttemptsLeftFor(?User $user, ?string $respondentIdentifier): bool
     {
+        if ($this->isPreviewedBy($user)) {
+            return false;
+        }
+
         $maxAttempts = $this->maxAttempts();
 
         return $maxAttempts !== null && $this->attemptsUsedBy($user, $respondentIdentifier) >= $maxAttempts;
@@ -355,9 +419,13 @@ class QuizForm extends Model
      */
     public function submittedStudentCount(): int
     {
-        return $this->responses()->whereNotNull('user_id')->distinct()->count('user_id')
-            + $this->responses()->whereNull('user_id')->whereNotNull('respondent_identifier')->distinct()->count('respondent_identifier')
-            + $this->responses()->whereNull('user_id')->whereNull('respondent_identifier')->count();
+        // Every candidate an interviewer filled the questionnaire for counts once (see QuizResponse::studentKey).
+        $own = fn () => $this->responses()->where('filled_for_respondent', false);
+
+        return $this->responses()->where('filled_for_respondent', true)->count()
+            + $own()->whereNotNull('user_id')->distinct()->count('user_id')
+            + $own()->whereNull('user_id')->whereNotNull('respondent_identifier')->distinct()->count('respondent_identifier')
+            + $own()->whereNull('user_id')->whereNull('respondent_identifier')->count();
     }
 
     /**
@@ -393,6 +461,43 @@ class QuizForm extends Model
             ->update(['status' => 'approved']);
 
         return $unlocked;
+    }
+
+    /**
+     * Attempts whose time ran out longer ago than this are not given extra time: they were left
+     * long ago (or handed in by the server), not cut short by an outage.
+     */
+    public const EXTRA_TIME_EXPIRED_WITHIN_MINUTES = 30;
+
+    /**
+     * Give every attempt still in progress extra minutes ("Tambah waktu"), for example after the
+     * server was down during the exam while the timers kept running. Each attempt is moved on its
+     * own, only while it is still not handed in, so a student handing in at that moment keeps
+     * their response and a repeated click arriving at the same time adds the minutes once.
+     *
+     * @return int The number of attempts given the extra time.
+     */
+    public function extendRunningAttempts(int $minutes): int
+    {
+        $extended = 0;
+
+        $this->sessions()
+            ->whereNotNull('started_at')
+            ->whereNull('submitted_at')
+            ->whereNotNull('expires_at')
+            ->where('expires_at', '>=', now()->subMinutes(self::EXTRA_TIME_EXPIRED_WITHIN_MINUTES))
+            ->select(['id', 'expires_at'])
+            ->chunkById(200, function ($sessions) use ($minutes, &$extended): void {
+                foreach ($sessions as $session) {
+                    $extended += QuizSession::query()
+                        ->whereKey($session->id)
+                        ->whereNull('submitted_at')
+                        ->where('expires_at', $session->expires_at)
+                        ->update(['expires_at' => $session->expires_at->copy()->addMinutes($minutes)]);
+                }
+            });
+
+        return $extended;
     }
 
     /**

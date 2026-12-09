@@ -31,6 +31,11 @@ class QuestionBank
     protected const LABEL_LENGTHS = ['subject' => 100, 'grade' => 50, 'topic' => 150, 'difficulty' => 10];
 
     /**
+     * The character that makes %, _ and itself plain letters in a LIKE pattern of the search.
+     */
+    protected const LIKE_ESCAPE = '!';
+
+    /**
      * Keep the questions of an exam in its owner's bank: new questions are added, edited ones
      * updated. Questions removed from the exam stay in the bank.
      */
@@ -294,7 +299,8 @@ class QuestionBank
         }
 
         foreach ($this->searchWords((string) ($filters['search'] ?? '')) as $word) {
-            $query->where('search_text', 'like', '%'.$word.'%');
+            // The escape character is named: SQLite has none of its own, MySQL and PostgreSQL take this one too.
+            $query->whereRaw('search_text like ? escape ?', ['%'.$word.'%', self::LIKE_ESCAPE]);
         }
 
         return $query
@@ -539,7 +545,7 @@ class QuestionBank
         $words = preg_split('/\s+/u', mb_strtolower(trim($search)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
 
         return array_values(array_map(
-            fn (string $word): string => str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $word),
+            fn (string $word): string => str_replace([self::LIKE_ESCAPE, '%', '_'], [self::LIKE_ESCAPE.self::LIKE_ESCAPE, self::LIKE_ESCAPE.'%', self::LIKE_ESCAPE.'_'], $word),
             array_slice($words, 0, 8),
         ));
     }

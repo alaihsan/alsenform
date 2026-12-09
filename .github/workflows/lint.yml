@@ -1,33 +1,20 @@
 name: linter
 
+# CI berjalan di server sekolah (php artisan ci:run, ci:hooks, deploy): GitHub Actions berbayar.
+# Workflow ini hanya jalan bila dipicu manual dari tab Actions.
 on:
-  push:
-    branches:
-      - develop
-      - main
-  pull_request:
-    branches:
-      - develop
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: write
 
-concurrency:
-  group: linter-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   quality:
-    # See tests.yml: repository variable CI_RUNNER picks the runner, GitHub's own when not set.
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 20
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Setup PHP
-        if: runner.environment == 'github-hosted'
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'

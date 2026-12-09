@@ -12,9 +12,11 @@ use App\Models\UnlockRequest;
 use App\Models\User;
 use App\Support\ActivityRecorder;
 use App\Support\Addon;
+use App\Support\DisplayTime;
 use App\Support\ExamLayout;
 use App\Support\ExamToken;
 use App\Support\FileAnswers;
+use App\Support\InterviewScores;
 use App\Support\MediaUrl;
 use App\Support\QuizItems;
 use App\Support\QuizScoring;
@@ -39,6 +41,9 @@ class QuizResponseController extends Controller
         abort_unless($quizForm->published_at || auth()->user()?->is($quizForm->user), 404);
 
         $user = auth()->user();
+
+        // Pratinjau: one of the people who edit the exam looks at it as a student sees it.
+        $isPreview = $quizForm->isPreviewedBy($user);
 
         // If quiz is restricted to cohorts, or to the students chosen for it (remedial / enrichment)
         if ($quizForm->isRestricted()) {
@@ -75,7 +80,7 @@ class QuizResponseController extends Controller
         $attemptsUsed = $quizForm->attemptsUsedBy($user, $respondentIdentifier);
         $maxAttempts = $quizForm->maxAttempts();
 
-        if ($maxAttempts !== null && $attemptsUsed >= $maxAttempts) {
+        if (! $isPreview && $maxAttempts !== null && $attemptsUsed >= $maxAttempts) {
             return Inertia::render('PublicQuiz', [
                 'quizForm' => [
                     'id' => $quizForm->id,
@@ -100,6 +105,12 @@ class QuizResponseController extends Controller
         // timer only starts once the student confirms the rules (see start()). After an attempt
         // was handed in (more than one allowed), the next one is a new attempt with its own timer.
         $quizSession = $this->findExamSession($quizForm, $user, $respondentIdentifier);
+
+        // A preview left open long ago (its tab closed instead of "Tutup pratinjau") is over: a
+        // new preview starts, so its time and duration are this one's.
+        if ($isPreview && $quizSession?->isLeftBehindPreview()) {
+            $quizSession->closePreview($quizSession->lastActiveAt());
+        }
 
         // Jadwal ujian: before it opens and after it closes no attempt starts. A student already
         // working goes on (their time runs out at the closing time); the exam's teachers try it any time.
@@ -177,9 +188,11 @@ class QuizResponseController extends Controller
                 'design' => $quizForm->design(),
                 'submitUrl' => route('forms.responses.store', ['quizForm' => $quizForm->slug]),
                 'startUrl' => route('forms.responses.start', ['quizForm' => $quizForm->slug]),
-                // Guests say who they are on the confirmation screen; accounts identify themselves.
-                'identityFields' => $user ? [] : app(RespondentIdentity::class)->fields($quizForm),
+                // Guests say who they are on the confirmation screen; accounts identify themselves,
+                // except an interviewer, who names the candidate (Mode pewawancara).
+                'identityFields' => app(RespondentIdentity::class)->asksIdentityOf($quizForm, $user) ? app(RespondentIdentity::class)->fields($quizForm) : [],
                 'respondentClasses' => RespondentIdentity::CLASSES,
+                'isInterview' => $quizForm->isInterview(),
                 // Token Ujian add-on: the token from the proctor is typed on the confirmation screen.
                 'requiresExamToken' => $this->requiresExamToken($quizForm, $user),
                 'resultsUrl' => route('forms.results', ['quizForm' => $quizForm->slug]),
@@ -199,19 +212,29 @@ class QuizResponseController extends Controller
                 'respondent_identifier' => $quizSession->respondent_identifier,
                 'respondent_name' => $quizSession->respondent_name,
                 'respondent_class' => $quizSession->respondent_class,
+                'respondent_number' => $quizSession->respondent_number,
+                'respondent_school' => $quizSession->respondent_school,
                 'respondent_email' => $quizSession->respondent_email,
                 'started_at' => $quizSession->started_at?->toISOString(),
                 'expires_at' => $quizSession->expires_at?->toISOString(),
                 'server_time' => now()->toISOString(),
                 'is_locked' => $quizSession->isEffectivelyLocked($quizForm),
                 'draft_answers' => $hasServerDraft ? $quizSession->draft_answers : null,
+                'draft_scores' => $hasServerDraft ? $quizSession->draft_scores : null,
                 'doubtful_question_ids' => $quizSession->submitted_at === null ? ($quizSession->doubtful_question_ids ?? []) : [],
                 'draft_saved_at' => $hasServerDraft ? $quizSession->draft_saved_at?->toISOString() : null,
             ],
             'attempts' => [
                 'used' => $attemptsUsed,
-                'max' => $maxAttempts,
+                'max' => $isPreview ? null : $maxAttempts,
             ],
+            // Pratinjau: when it was opened, and where "Tutup pratinjau" ends it.
+            'preview' => $isPreview ? [
+                'openedAt' => $quizSession->created_at->toISOString(),
+                'openedAtLabel' => DisplayTime::format($quizSession->created_at, 'H:i'),
+                'closeUrl' => route('forms.preview.close', ['quizForm' => $quizForm->slug]),
+                'editUrl' => route('forms.edit', ['quizForm' => $quizForm->slug]),
+            ] : null,
             'accessRestricted' => false,
         ]);
     }
@@ -264,8 +287,8 @@ class QuizResponseController extends Controller
             // The questions are fixed now, with the settings of the moment the student starts.
             $examLayout->ensure($quizForm, $session);
 
-            // Guests give their name, class and email before the timer starts; they cannot be
-            // changed afterwards. (A retry of a started exam keeps what was given.)
+            // Guests give their name, class and email before the timer starts, and an interviewer
+            // the candidate's; they cannot be changed afterwards. (A retry keeps what was given.)
             $identity = app(RespondentIdentity::class);
             $identityInput = $request->validate($identity->rules($quizForm, $request->user(), $session), $identity->messages());
             $timeLimitMinutes = $this->timeLimitMinutes($quizForm);
@@ -278,7 +301,7 @@ class QuizResponseController extends Controller
                     'started_at' => $now,
                     // The time limit, but no later than the closing time of the schedule.
                     'expires_at' => $quizForm->attemptExpiresAt($now, $timeLimitMinutes),
-                    ...($request->user() ? [] : $identity->fromInput($quizForm, $identityInput, $session)),
+                    ...($identity->asksIdentityOf($quizForm, $request->user()) ? $identity->fromInput($quizForm, $identityInput, $session) : []),
                 ]);
 
             $session->refresh();
@@ -297,6 +320,8 @@ class QuizResponseController extends Controller
                 'server_time' => now()->toISOString(),
                 'respondent_name' => $session->respondent_name,
                 'respondent_class' => $session->respondent_class,
+                'respondent_number' => $session->respondent_number,
+                'respondent_school' => $session->respondent_school,
                 'respondent_email' => $session->respondent_email,
             ],
         ]);
@@ -365,6 +390,12 @@ class QuizResponseController extends Controller
                 $isTimeout = true;
             }
 
+            // The page's time ran out, but the teacher has given extra time since: nothing is handed
+            // in, the page is told the new end and the student continues.
+            if ($isTimeout && ! $this->timeIsUp($session) && $this->wasGivenExtraTime($quizForm, $session)) {
+                return $this->extraTimeGiven($request, $session);
+            }
+
             // A locked attempt waits for the teacher, except when its time is up: the answers
             // given so far are then stored instead of being lost.
             if ($session->isEffectivelyLocked($quizForm) && ! $this->timeIsUp($session)) {
@@ -401,14 +432,29 @@ class QuizResponseController extends Controller
         ['answers' => $answers, 'questionIds' => $givenIds] = $quizForm->keepOnPath($answers, $assignedIds);
         $doubts = $quizForm->onlyGiven($doubts, $givenIds);
 
-        // Calculate score on the server
-        $score = app(QuizScoring::class)->score($quizForm->questions ?? [], $answers);
+        // Mode pewawancara, "Skor diisi pewawancara": the score typed for every choice made (0 up to
+        // the score of the choice), which counts like a grade given by hand. Each choice needs one;
+        // a page opened before the teacher switched it on sends none, and its choices keep their score.
+        $interviewScores = app(InterviewScores::class);
+        $typedScores = $countsSavedAnswers ? $session->draft_scores : $request->input('scores');
+        $typesScores = $request->has('scores');
+        if (! $isTimeout && ! $countsSavedAnswers && $typesScores && ($problems = $interviewScores->problems($quizForm, $answers, $typedScores)) !== []) {
+            throw ValidationException::withMessages(['scores' => $problems]);
+        }
+        $enteredScores = $interviewScores->sanitize($quizForm, $answers, $typedScores);
+        $manualScores = $interviewScores->totals($enteredScores);
 
-        // A guest's identity: what the exam session locked at the start, or (a survey that opens
-        // without a confirmation screen) what is sent now.
-        $identity = $user
-            ? ['respondent_name' => null, 'respondent_class' => null, 'respondent_email' => null]
-            : app(RespondentIdentity::class)->fromInput($quizForm, $validated, $session);
+        // Calculate score on the server
+        $score = $manualScores === []
+            ? app(QuizScoring::class)->score($quizForm->questions ?? [], $answers)
+            : (int) round(app(QuizScoring::class)->result($quizForm->questions ?? [], $answers, $givenIds, $manualScores)['score']);
+
+        // A guest's identity, or the candidate an interviewer names: what the exam session locked
+        // at the start, or (a survey that opens without a confirmation screen) what is sent now.
+        $isInterview = $quizForm->isInterview();
+        $identity = app(RespondentIdentity::class)->asksIdentityOf($quizForm, $user)
+            ? app(RespondentIdentity::class)->fromInput($quizForm, $validated, $session)
+            : ['respondent_name' => null, 'respondent_class' => null, 'respondent_email' => null, 'respondent_number' => null, 'respondent_school' => null];
 
         $response = QuizResponse::query()->create([
             'quiz_form_id' => $quizForm->id,
@@ -417,11 +463,16 @@ class QuizResponseController extends Controller
             'respondent_identifier' => $respondentIdentifier,
             'respondent_name' => $identity['respondent_name'],
             'respondent_class' => $identity['respondent_class'],
-            'email' => $identity['respondent_email'] ?? $validated['email'] ?? $user?->email,
+            'respondent_number' => $identity['respondent_number'],
+            'respondent_school' => $identity['respondent_school'],
+            // Filled by an interviewer for the candidate named: the candidate's response.
+            'filled_for_respondent' => $isInterview,
+            'email' => $identity['respondent_email'] ?? $validated['email'] ?? ($isInterview ? null : $user?->email),
             'answers' => $answers,
             'doubtful_question_ids' => $doubts,
             'question_ids' => $givenIds,
             'score' => $score,
+            ...($enteredScores !== [] ? ['entered_scores' => $enteredScores, 'manual_scores' => $manualScores] : []),
             'is_timeout' => $isTimeout,
             'late_seconds' => $countsSavedAnswers ? null : $lateSeconds,
             // How many tries handing in took this page (weak Wi-Fi, a busy server), for the exam's figures.
@@ -433,6 +484,7 @@ class QuizResponseController extends Controller
         $session?->update([
             'submitted_at' => now(),
             'draft_answers' => null,
+            ...($session->draft_scores !== null ? ['draft_scores' => null] : []),
             ...$identity,
         ]);
 
@@ -520,10 +572,17 @@ class QuizResponseController extends Controller
      */
     protected function sanitizedQuestions(QuizForm $quizForm, MediaUrl $mediaUrl, ?array $layout = null): array
     {
-        return array_values(array_map(function ($question) {
-            // The key and the pembahasan stay on the server while the exam runs.
+        // Mode pewawancara, "Skor diisi pewawancara": the interviewer sees the maximum of each choice.
+        $interviewScores = app(InterviewScores::class);
+        $scoreEntryIds = array_map('strval', array_keys($interviewScores->questions($quizForm)));
+
+        return array_values(array_map(function ($question) use ($interviewScores, $scoreEntryIds) {
+            // The key, the score of each choice and the pembahasan stay on the server while the exam runs.
             if (is_array($question)) {
-                unset($question['answer'], $question['explanation']);
+                if (in_array((string) ($question['id'] ?? ''), $scoreEntryIds, true)) {
+                    $question['scoreMaxima'] = $interviewScores->maxima($question);
+                }
+                unset($question['answer'], $question['explanation'], $question['optionScores'], $question['columnScores']);
             }
 
             return $question;
@@ -758,12 +817,17 @@ class QuizResponseController extends Controller
         // The device's answers may take another way through the sections.
         ['answers' => $answers, 'questionIds' => $givenIds] = $quizForm->keepOnPath($answers, $assignedIds);
         $doubts = $request->has('doubts') ? $quizForm->questionIdsAmong($request->input('doubts'), $assignedIds) : $autoSubmitted->doubtful_question_ids;
+        $enteredScores = app(InterviewScores::class)->sanitize($quizForm, $answers, $request->has('scores') ? $request->input('scores') : $session->draft_scores);
 
         $autoSubmitted->update([
             'answers' => $answers,
             'question_ids' => $givenIds,
             'doubtful_question_ids' => $quizForm->onlyGiven($doubts, $givenIds),
             'score' => app(QuizScoring::class)->score($quizForm->questions ?? [], $answers),
+            ...($enteredScores !== [] ? [
+                'entered_scores' => $enteredScores,
+                'manual_scores' => array_replace(is_array($autoSubmitted->manual_scores) ? $autoSubmitted->manual_scores : [], app(InterviewScores::class)->totals($enteredScores)),
+            ] : []),
             'is_auto_submitted' => false,
             'late_seconds' => $this->secondsLate($session),
             'ip_address' => $request->ip(),
@@ -856,6 +920,8 @@ class QuizResponseController extends Controller
         $session->update([
             'draft_answers' => $draftAnswers,
             ...($request->has('doubts') ? ['doubtful_question_ids' => $quizForm->questionIdsAmong($validated['doubts'] ?? [], $assignedIds)] : []),
+            // Mode pewawancara: the scores typed so far, for the choices made.
+            ...($request->has('scores') ? ['draft_scores' => app(InterviewScores::class)->sanitize($quizForm, $draftAnswers, $validated['scores'] ?? []) ?: null] : []),
             'draft_saved_at' => now(),
             // Peta Kelas and the exam's delivery figures: the device's answers are on the server now.
             ...$session->arrivedDraftAttributes(isset($validated['pending_since']) ? (int) $validated['pending_since'] : null),
@@ -993,7 +1059,46 @@ class QuizResponseController extends Controller
             'locked' => $session?->isEffectivelyLocked($quizForm) ?? false,
             'unlock_requested' => $unlockRequested,
             'submitted' => $session?->submitted_at !== null,
+            // The end of the attempt, which the teacher may move later ("Tambah waktu"): the
+            // countdown of an open page follows it, against the server's clock.
+            'expires_at' => $session?->expires_at?->toISOString(),
+            'server_time' => now()->toISOString(),
         ]);
+    }
+
+    /**
+     * The answer to a timeout hand-in from a page that has not heard of the extra time yet.
+     */
+    protected function extraTimeGiven(Request $request, QuizSession $session): RedirectResponse|JsonResponse
+    {
+        $message = 'Guru menambah waktu ujian. Silakan lanjutkan mengerjakan.';
+
+        if (! $request->wantsJson()) {
+            return back()->withErrors(['error' => $message]);
+        }
+
+        return response()->json([
+            'message' => $message,
+            'extra_time' => true,
+            'expires_at' => $session->expires_at?->toISOString(),
+            'server_time' => now()->toISOString(),
+        ], 409);
+    }
+
+    /**
+     * Whether the teacher gave the attempt extra time ("Tambah waktu"): it ends later than its time
+     * limit (or the closing time) set at the start. A page that has not heard of it yet hands in
+     * when its old end comes.
+     */
+    protected function wasGivenExtraTime(QuizForm $quizForm, QuizSession $session): bool
+    {
+        if ($session->expires_at === null || $session->started_at === null) {
+            return false;
+        }
+
+        $endAtStart = $quizForm->attemptExpiresAt($session->started_at, $this->timeLimitMinutes($quizForm));
+
+        return $endAtStart !== null && $session->expires_at->gt($endAtStart->copy()->addSeconds(30));
     }
 
     /**

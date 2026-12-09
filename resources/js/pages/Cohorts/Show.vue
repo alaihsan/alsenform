@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import {
     Users,
     UserPlus,
@@ -11,14 +11,6 @@ import {
     Check,
     X,
     Loader2,
-    BookOpen,
-    School,
-    GraduationCap,
-    Calendar,
-    ChevronRight,
-    ClipboardList,
-    AlertCircle,
-    Plus,
 } from 'lucide-vue-next';
 import { useFlashMessages } from '@/composables/useFlashMessages';
 import { useToast } from '@/composables/useToast';
@@ -389,7 +381,7 @@ function confirmRemove(): void {
         <!-- ============================================== -->
         <div
             v-if="isAddClassModalOpen"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
         >
             <div class="relative w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl ring-1 ring-slate-900/10">
                 <div class="flex items-center justify-between border-b border-slate-100 pb-4">
@@ -447,7 +439,7 @@ function confirmRemove(): void {
         <!-- ============================================== -->
         <div
             v-if="isRemoveModalOpen"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
         >
             <div class="relative w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl ring-1 ring-slate-900/10">
                 <div class="flex items-center gap-3 text-red-600 mb-3">

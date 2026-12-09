@@ -76,7 +76,7 @@ test('existing sqlite data is moved to postgresql with booleans, json and ids in
     // New records continue after the imported ids instead of colliding with them.
     expect(User::factory()->create()->id)->toBeGreaterThan(9)
         ->and(QuizForm::factory()->create()->id)->toBeGreaterThan(12);
-});
+})->skip(fn (): bool => DB::connection()->getDriverName() === 'sqlite', 'Butuh database server (PostgreSQL atau MySQL) sebagai tujuan import.');
 
 test('the import refuses to overwrite postgresql data without --force', function () {
     $this->legacy->table('users')->insert([
@@ -89,7 +89,7 @@ test('the import refuses to overwrite postgresql data without --force', function
         ->assertFailed();
 
     expect(User::where('email', 'existing@sekolah.test')->exists())->toBeTrue();
-});
+})->skip(fn (): bool => DB::connection()->getDriverName() === 'sqlite', 'Butuh database server (PostgreSQL atau MySQL) sebagai tujuan import.');
 
 test('the import reports a missing sqlite file', function () {
     $this->artisan('db:import-sqlite', ['path' => '/tidak/ada/database.sqlite'])

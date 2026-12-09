@@ -6,12 +6,16 @@ import {
     Clock,
     FileText,
     Grid3X3,
+    Mic,
     List,
     Menu,
     MoreVertical,
     Star,
 } from 'lucide-vue-next';
 import type { QuestionType, QuestionTypeOption } from '@/types/quiz';
+
+/** The most characters of a form description, its formatting not counted (App\Models\QuizForm::DESCRIPTION_MAX_CHARACTERS). */
+export const DESCRIPTION_MAX_CHARACTERS = 2000;
 
 /** The title of a new question until the teacher writes one. */
 export const UNTITLED_QUESTION = 'Pertanyaan tanpa judul';
@@ -37,6 +41,7 @@ export const QUESTION_TYPE_LABELS: Record<string, string> = {
     'Short answer': 'Isian Singkat',
     Paragraph: 'Uraian',
     'File upload': 'Unggah Berkas',
+    'Voice answer': 'Jawaban Suara',
     'Linear scale': 'Skala Linear',
     Rating: 'Rating',
     'Multiple-choice grid': 'Kisi Pilihan Ganda',
@@ -136,16 +141,16 @@ export const fonts = [
 ];
 
 export const colorThemes = [
-    { name: 'Classic Indigo', theme: 'bg-indigo-600', bg: 'bg-[#f0efff]' },
-    { name: 'Emerald Garden', theme: 'bg-emerald-600', bg: 'bg-[#eefdf5]' },
-    { name: 'Rose Blush', theme: 'bg-rose-600', bg: 'bg-[#fff1f2]' },
-    { name: 'Amber Warmth', theme: 'bg-amber-600', bg: 'bg-[#fefaf0]' },
-    { name: 'Sky Breeze', theme: 'bg-sky-600', bg: 'bg-[#f0f9ff]' },
-    { name: 'Fuchsia Fantasy', theme: 'bg-fuchsia-600', bg: 'bg-[#fdf4ff]' },
-    { name: 'Violet Mystery', theme: 'bg-violet-600', bg: 'bg-[#f5f3ff]' },
-    { name: 'Teal Dream', theme: 'bg-teal-600', bg: 'bg-[#f0fdfa]' },
-    { name: 'Orange Warmth', theme: 'bg-orange-600', bg: 'bg-[#fff7ed]' },
-    { name: 'Slate Gray', theme: 'bg-slate-700', bg: 'bg-[#f8fafc]' },
+    { name: 'Classic Indigo', theme: 'bg-indigo-600', bg: 'bg-canvas-strong' },
+    { name: 'Emerald Garden', theme: 'bg-emerald-600', bg: 'bg-emerald-50' },
+    { name: 'Rose Blush', theme: 'bg-rose-600', bg: 'bg-rose-50' },
+    { name: 'Amber Warmth', theme: 'bg-amber-600', bg: 'bg-amber-50' },
+    { name: 'Sky Breeze', theme: 'bg-sky-600', bg: 'bg-sky-50' },
+    { name: 'Fuchsia Fantasy', theme: 'bg-fuchsia-600', bg: 'bg-fuchsia-50' },
+    { name: 'Violet Mystery', theme: 'bg-violet-600', bg: 'bg-violet-50' },
+    { name: 'Teal Dream', theme: 'bg-teal-600', bg: 'bg-teal-50' },
+    { name: 'Orange Warmth', theme: 'bg-orange-600', bg: 'bg-orange-50' },
+    { name: 'Slate Gray', theme: 'bg-slate-700', bg: 'bg-slate-50' },
 ];
 
 export const backgroundPatterns = [
@@ -168,6 +173,7 @@ export const questionTypes = [
     { value: 'Checkboxes', group: 'choice', icon: CheckSquare },
     { value: 'Drop-down', group: 'choice', icon: ChevronDown },
     { value: 'File upload', group: 'file', icon: FileText },
+    { value: 'Voice answer', group: 'file', icon: Mic },
     { value: 'Linear scale', group: 'scale', icon: MoreVertical },
     { value: 'Rating', group: 'scale', icon: Star },
     { value: 'Multiple-choice grid', group: 'grid', icon: Grid3X3 },
@@ -177,7 +183,14 @@ export const questionTypes = [
 ] as const satisfies readonly QuestionTypeOption[];
 
 export const optionQuestionTypes: QuestionType[] = ['Multiple choice', 'Checkboxes', 'Drop-down'];
-export const noOptionQuestionTypes: QuestionType[] = ['Short answer', 'Paragraph', 'File upload', 'Date', 'Time'];
+export const noOptionQuestionTypes: QuestionType[] = ['Short answer', 'Paragraph', 'File upload', 'Voice answer', 'Date', 'Time'];
+/** Choices that can carry a sound of their own (a drop-down list cannot play one). */
+export const audioOptionQuestionTypes: QuestionType[] = ['Multiple choice', 'Checkboxes'];
+/** Batas putar of a question's sound: 0 is no limit. */
+export const AUDIO_PLAY_LIMITS = [0, 1, 2, 3];
+/** Jawaban Suara: the longest recording, in seconds (0: no limit). */
+export const VOICE_ANSWER_DURATIONS = [30, 45, 60, 90, 120, 180, 300, 0];
+export const DEFAULT_VOICE_ANSWER_SECONDS = 60;
 export const scaleQuestionTypes: QuestionType[] = ['Linear scale', 'Rating'];
 export const gridQuestionTypes: QuestionType[] = ['Multiple-choice grid', 'Tick box grid'];
 export const pieColors = ['#4f46e5', '#10b981', '#f59e0b', '#ef4444', '#0ea5e9', '#a855f7', '#14b8a6', '#f97316'];

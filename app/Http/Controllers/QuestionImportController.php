@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\DocxImportService;
 use App\Services\DocxImportTemplate;
 use App\Services\ExamViewImportService;
+use App\Services\MoodleXmlImportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -61,12 +62,20 @@ class QuestionImportController extends Controller
     public function importExamView(Request $request, ExamViewImportService $service): JsonResponse
     {
         $request->validate([
-            'file' => ['required', 'file', 'extensions:zip', 'max:65536'], // Max 64MB for embedded quiz images
+            // A raw bank (.bnk) or test (.tst) is accepted only to explain how to export it.
+            'file' => ['required', 'file', 'extensions:zip,bnk,tst', 'max:65536'], // Max 64MB for embedded quiz images
         ], [
             'file.uploaded' => 'Berkas ZIP gagal diunggah karena melebihi batas upload server PHP. Jalankan server dengan "php artisan lan:serve" (batas 64MB) atau naikkan upload_max_filesize dan post_max_size di php.ini.',
             'file.max' => 'Ukuran berkas ZIP maksimal 64MB.',
             'file.extensions' => 'Berkas harus berformat .zip hasil ekspor ExamView (Blackboard).',
         ]);
+
+        $file = $request->file('file');
+        if (in_array(strtolower($file->getClientOriginalExtension()), ['bnk', 'tst'], true)) {
+            return response()->json([
+                'message' => ExamViewImportService::rawExamViewFileMessage($file->getClientOriginalName()),
+            ], 422);
+        }
 
         try {
             $questions = $service->parseZip($request->file('file'));
@@ -84,6 +93,39 @@ class QuestionImportController extends Controller
         } catch (\Exception $e) {
             return response()->json([
                 'message' => 'Terjadi kesalahan saat memproses file ExamView: '.$e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Parse an uploaded Moodle XML question export and return its questions with their media.
+     */
+    public function importMoodle(Request $request, MoodleXmlImportService $service): JsonResponse
+    {
+        $request->validate([
+            'file' => ['required', 'file', 'extensions:xml', 'max:65536'], // Max 64MB: images are embedded as base64
+        ], [
+            'file.uploaded' => 'Berkas XML gagal diunggah karena melebihi batas upload server PHP. Jalankan server dengan "php artisan lan:serve" (batas 64MB) atau naikkan upload_max_filesize dan post_max_size di php.ini.',
+            'file.max' => 'Ukuran berkas XML maksimal 64MB. Ekspor per kategori agar berkasnya lebih kecil.',
+            'file.extensions' => 'Berkas harus berformat .xml hasil ekspor Moodle (pilih "Moodle XML format" saat ekspor).',
+        ]);
+
+        try {
+            $questions = $service->parseXml($request->file('file'));
+
+            return response()->json([
+                'success' => true,
+                'total' => count($questions),
+                'questions' => $questions,
+                'warnings' => $service->warnings(),
+            ]);
+        } catch (\RuntimeException $e) {
+            return response()->json([
+                'message' => $e->getMessage(),
+            ], 422);
+        } catch (\Exception $e) {
+            return response()->json([
+                'message' => 'Terjadi kesalahan saat memproses file Moodle XML: '.$e->getMessage(),
             ], 500);
         }
     }

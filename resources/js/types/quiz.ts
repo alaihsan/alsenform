@@ -1,4 +1,5 @@
 import type { AddonEntry } from '@/components/addons/AddonGallery.vue';
+import type { AudioClip } from '@/lib/audio';
 import type { CardDesign, FormDesign } from '@/lib/formDesign';
 import type { Component } from 'vue';
 
@@ -9,6 +10,8 @@ export type QuestionType =
     | 'Checkboxes'
     | 'Drop-down'
     | 'File upload'
+    // Jawaban Suara: the student answers by speaking (recorded, or a sound file), graded by the teacher.
+    | 'Voice answer'
     | 'Linear scale'
     | 'Rating'
     | 'Multiple-choice grid'
@@ -32,7 +35,27 @@ export type Question = {
     columns?: string[];
     answer: any;
     required: boolean;
-    media: { type: 'image' | 'video'; url: string; sourceType?: 'upload' | 'link'; isUploading?: boolean; uploadError?: string; width?: string; align?: 'left' | 'center' | 'right'; caption?: string }[];
+    media: {
+        type: 'image' | 'video' | 'audio';
+        url: string;
+        sourceType?: 'upload' | 'link' | 'record';
+        isUploading?: boolean;
+        uploadError?: string;
+        /** Audio: percent sent while uploading (editor only). */
+        uploadProgress?: number | null;
+        width?: string;
+        align?: 'left' | 'center' | 'right';
+        caption?: string;
+        /** Audio: seconds and bytes, from the server (shown without loading the sound). */
+        duration?: number | null;
+        size?: number | null;
+        /** Audio: how many times a student may play it, like a TOEFL listening test; 0 or absent is no limit. */
+        maxPlays?: number;
+    }[];
+    /** Pilihan Ganda and Kotak Centang: the sound of each option, in the order of the options. */
+    optionAudio?: (AudioClip | null)[];
+    /** Jawaban Suara: the longest recording, in seconds (absent: no limit). */
+    maxDuration?: number;
     points: number;
     /** Pembahasan: why the answer is right, shown to students with their results. */
     explanation?: string;
@@ -42,6 +65,17 @@ export type Question = {
     branching?: boolean;
     /** With branching: where each option sends the student, in the order of the options. */
     optionGoTo?: SectionTarget[];
+    /** Angket berskor: the score of each option, in the order of the options (App\\Support\\QuizScoring). */
+    optionScores?: (number | null)[];
+    /** Angket berskor, a multiple-choice grid: the score of each column, in every row. */
+    columnScores?: (number | null)[];
+    /**
+     * Mode pewawancara, "Skor diisi pewawancara": the score of each option is its maximum, and the
+     * interviewer types the score earned for every choice made (App\Support\InterviewScores).
+     */
+    scoreEntry?: boolean;
+    /** On the interview page: the maximum of each option, when the interviewer types the scores. */
+    scoreMaxima?: number[];
     /** Editor only, not saved: the question's field written right to left (the RTL button of Teks Arab (RTL)). */
     isRtl?: boolean;
 };
@@ -64,6 +98,21 @@ export type ExamDelivery = {
     autoSubmitted: number;
     errors: number;
     errorsPer100: number | null;
+    /** The latest errors the students met (App\Services\ExamDelivery::recentErrors). */
+    recentErrors?: ExamDeliveryError[];
+    /** Laporan, filtered to this exam: every activity with its device. */
+    reportUrl?: string;
+};
+
+export type ExamDeliveryError = {
+    id: number;
+    time: string;
+    kind: string;
+    person: string;
+    group: string | null;
+    device: string;
+    cause: string;
+    detail: string | null;
 };
 
 export type QuizFormPayload = {
@@ -108,6 +157,12 @@ export type QuizFormPayload = {
             perDifficulty: { mudah: number; sedang: number; sulit: number };
         };
         isQuiz?: boolean;
+        /** Angket berskor: each choice carries its own score and the result is their sum, with no answer key. */
+        optionScoring?: boolean;
+        /** Mode pewawancara (with Angket berskor): filled for one named candidate after another. */
+        interviewMode?: boolean;
+        /** Off: open to everyone but not on the students' Beranda, opened by its link only. */
+        listedForStudents?: boolean;
         emailCollectionMode?: 'none' | 'verified' | 'responder';
         sendResponseCopy?: 'off' | 'request' | 'always';
         allowResponseEditing?: boolean;
@@ -169,8 +224,11 @@ export type QuizFormPayload = {
             isGuest?: boolean;
             /** A guest name (and class) that appears on more than one response. */
             duplicateName?: boolean;
+            /** Mode pewawancara: nis is the registration number, kelas the school. */
             nis: string;
             kelas: string;
+            /** Mode pewawancara: the account that filled the questionnaire for the candidate. */
+            interviewer?: string | null;
             email: string;
             score: number;
             /** The points this student could earn: their own when questions are drawn per student. */
@@ -260,6 +318,8 @@ export type RecentForm = {
     publicUrl: string;
     duplicateUrl: string;
     moveFolderUrl: string;
+    /** Ganti nama: the title only (empty for students). */
+    renameUrl: string;
     deleteUrl: string;
     restoreUrl: string;
     forceDeleteUrl: string;
@@ -277,6 +337,8 @@ export type RecentForm = {
     firstQuestion?: PreviewQuestion | null;
     isPublished: boolean;
     isTrashed: boolean;
+    /** Open to everyone but not on the students' Beranda: opened by its link only. */
+    linkOnly?: boolean;
     isCollaborator?: boolean;
     ownerName?: string;
     hasSubmitted?: boolean;

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import {
     Check,
     Star,
     Lock,
     Clock,
+    Eye,
+    LoaderCircle,
     RefreshCw,
     ShieldAlert,
     ArrowLeft,
@@ -15,6 +17,7 @@ import {
     FileText,
     Flag,
     KeyRound,
+    Mic,
     Send,
     LayoutGrid,
     AlertCircle,
@@ -34,7 +37,9 @@ import {
 } from 'lucide-vue-next';
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import axios from 'axios';
+import CollapsibleContent from '@/components/CollapsibleContent.vue';
 import RichContent from '@/components/RichContent.vue';
+import { useLightOnlyPage } from '@/composables/useAppearance';
 import { BRAND_ICON, BRAND_NAME } from '@/lib/brand';
 import { deviceHintsHeader } from '@/lib/deviceHints';
 import { CONTENT_ITEM_TYPES, type SectionTarget } from '@/types/quiz';
@@ -43,6 +48,11 @@ import { stripRichFormatting } from '@/utils/rich-content';
 import { designVariables, logoJustify, pageBackgroundStyle, useDesignCss, withDesignDefaults, type FormDesign } from '@/lib/formDesign';
 import MediaLightboxModal from '@/components/MediaLightboxModal.vue';
 import RespondentIdentityFields from '@/components/RespondentIdentityFields.vue';
+import InterviewScoreInput from '@/components/InterviewScoreInput.vue';
+import AudioPlayer from '@/components/audio/AudioPlayer.vue';
+import AudioUpload from '@/components/audio/AudioUpload.vue';
+import { durationLabel, formatAudioTime, type AudioClip } from '@/lib/audio';
+import { formatCountdown } from '@/lib/countdown';
 
 type Question = {
     id: number;
@@ -55,17 +65,26 @@ type Question = {
     answer?: any;
     required: boolean;
     media?: {
-        type: 'image' | 'video';
+        type: 'image' | 'video' | 'audio';
         url: string;
         width?: string;
         align?: 'left' | 'center' | 'right';
         caption?: string;
+        /** Audio: seconds, and how many times it may be played (0 or absent: no limit). */
+        duration?: number | null;
+        maxPlays?: number;
     }[];
+    /** The sound of each choice, in the order the student sees the choices. */
+    optionAudio?: (AudioClip | null)[];
+    /** Jawaban Suara: the longest recording, in seconds. */
+    maxDuration?: number;
     points?: number;
     /** Going to another section, like in Google Forms (see utils/section-flow). */
     goTo?: SectionTarget;
     branching?: boolean;
     optionGoTo?: SectionTarget[];
+    /** Mode pewawancara, "Skor diisi pewawancara": the maximum of each option, whose score the interviewer types. */
+    scoreMaxima?: number[];
 };
 
 const props = defineProps<{
@@ -77,6 +96,8 @@ const props = defineProps<{
         questions: Question[];
         settings: {
             isQuiz?: boolean;
+            /** Angket berskor: no points shown per question (the scores stay on the server). */
+            optionScoring?: boolean;
             collectEmail: boolean;
             showProgress: boolean;
             shuffleQuestions: boolean;
@@ -104,6 +125,8 @@ const props = defineProps<{
         /** What a guest fills in before starting (name, class, email); empty for accounts. */
         identityFields?: string[];
         respondentClasses?: string[];
+        /** Mode pewawancara: the interviewer names the candidate (name, registration number, school). */
+        isInterview?: boolean;
         /** Token Ujian add-on: the token shown by the proctor is needed to start. */
         requiresExamToken?: boolean;
         /** The student's results, once the teacher shows them. */
@@ -126,12 +149,16 @@ const props = defineProps<{
         respondent_identifier?: string;
         respondent_name?: string | null;
         respondent_class?: string | null;
+        respondent_number?: string | null;
+        respondent_school?: string | null;
         respondent_email?: string | null;
         started_at?: string | null;
         expires_at?: string | null;
         server_time?: string;
         is_locked?: boolean;
         draft_answers?: Record<string, any> | null;
+        /** Mode pewawancara: the scores typed so far, by question id and choice (kept with the draft). */
+        draft_scores?: Record<string, Record<string, number>> | null;
         draft_saved_at?: string | null;
         /** The questions marked "Ragu-ragu" in this attempt (kept on the server with the draft). */
         doubtful_question_ids?: string[];
@@ -148,7 +175,18 @@ const props = defineProps<{
     /** Jadwal ujian: the exam opens at this time (the page reloads then). */
     opensAt?: string | null;
     serverTime?: string;
+    /** Pratinjau: the exam opened by one of the people who edit it; "Tutup pratinjau" ends it. */
+    preview?: {
+        openedAt: string;
+        /** The opening time as the school reads it ("08:15"). */
+        openedAtLabel: string;
+        closeUrl: string;
+        editUrl: string;
+    } | null;
 }>();
+
+// The exam keeps the look its teacher designed, whatever look the student's device prefers.
+useLightOnlyPage();
 
 const answers = ref<Record<number, any>>({});
 
@@ -169,6 +207,30 @@ const doubtfulIds = ref<string[]>(
             // ignore storage access error
         }
         return (props.session?.doubtful_question_ids ?? []).map(String);
+    })(),
+);
+/*
+ * Mode pewawancara, "Skor diisi pewawancara": the interviewer types the score the candidate earns
+ * for every choice made, from 0 up to the maximum of that choice (scoreMaxima), with decimals. The
+ * scores are kept on the device and with the draft on the server, and handed in with the answers.
+ */
+const scoresKey = `alsen_scores_${props.quizForm.id}_${props.session?.token ?? 'tamu'}`;
+const typedScores = ref<Record<string, Record<string, string>>>(
+    (() => {
+        try {
+            const saved = JSON.parse(localStorage.getItem(scoresKey) || 'null');
+            if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+                return saved;
+            }
+        } catch {
+            // ignore storage access error
+        }
+        return Object.fromEntries(
+            Object.entries(props.session?.draft_scores ?? {}).map(([id, choices]) => [
+                id,
+                Object.fromEntries(Object.entries(choices).map(([choice, score]) => [choice, String(score).replace('.', ',')])),
+            ]),
+        );
     })(),
 );
 const email = ref('');
@@ -291,9 +353,17 @@ const draftIdentityKey = `alsen_draft_identity_${props.quizForm.id}`;
  */
 const identityFields = computed<string[]>(() => props.quizForm.identityFields ?? []);
 const asksIdentity = computed<boolean>(() => identityFields.value.length > 0);
-const identity = reactive({ name: props.session?.respondent_name ?? '', kelas: props.session?.respondent_class ?? '' });
+const identity = reactive({
+    name: props.session?.respondent_name ?? '',
+    kelas: props.session?.respondent_class ?? '',
+    number: props.session?.respondent_number ?? '',
+    school: props.session?.respondent_school ?? '',
+});
+const isInterview = computed<boolean>(() => Boolean(props.quizForm.isInterview));
 const identityErrors = ref<Record<string, string>>({});
-const identityLocked = ref<boolean>(Boolean(props.session?.respondent_name || props.session?.respondent_class || props.session?.respondent_email));
+const identityLocked = ref<boolean>(
+    Boolean(props.session?.respondent_name || props.session?.respondent_class || props.session?.respondent_number || props.session?.respondent_email),
+);
 const identityEditable = computed<boolean>(() => asksIdentity.value && !identityLocked.value);
 
 if (props.session?.respondent_email) {
@@ -303,6 +373,8 @@ if (props.session?.respondent_email) {
         const saved = JSON.parse(localStorage.getItem(draftIdentityKey) || 'null');
         identity.name = identity.name || saved?.name || '';
         identity.kelas = identity.kelas || saved?.kelas || '';
+        identity.number = identity.number || saved?.number || '';
+        identity.school = identity.school || saved?.school || '';
         email.value = email.value || localStorage.getItem(draftEmailKey) || '';
     } catch {
         // ignore storage access error
@@ -320,7 +392,13 @@ watch(identity, (value) => {
 });
 
 const identitySummary = computed<string>(() =>
-    [identity.name.trim(), identity.kelas ? `Kelas ${identity.kelas}` : '', identityFields.value.includes('email') ? email.value.trim() : '']
+    [
+        identity.name.trim(),
+        identity.kelas ? `Kelas ${identity.kelas}` : '',
+        identity.number.trim() ? `No. ${identity.number.trim()}` : '',
+        identity.school.trim(),
+        identityFields.value.includes('email') ? email.value.trim() : '',
+    ]
         .filter((part) => part)
         .join(' · '),
 );
@@ -354,7 +432,13 @@ const validateIdentity = (): boolean => {
 
 /** Server validation errors of the identity fields; true when there were any. */
 const applyIdentityErrors = (errors?: Record<string, string[] | string>): boolean => {
-    const keys: Record<string, string> = { respondent_name: 'name', respondent_class: 'kelas', email: 'email' };
+    const keys: Record<string, string> = {
+        respondent_name: 'name',
+        respondent_class: 'kelas',
+        respondent_number: 'number',
+        respondent_school: 'school',
+        email: 'email',
+    };
     const mapped: Record<string, string> = {};
     for (const [key, messages] of Object.entries(errors ?? {})) {
         if (keys[key]) {
@@ -365,9 +449,27 @@ const applyIdentityErrors = (errors?: Record<string, string[] | string>): boolea
     return Object.keys(mapped).length > 0;
 };
 
+/**
+ * The first identity field with a problem, brought into view in the scrolling confirmation box with
+ * the cursor in it, in the order the fields are shown.
+ */
+const focusIdentityProblem = () => {
+    const field = ['name', 'number', 'school', 'kelas', 'email'].find((key) => identityErrors.value[key]);
+    if (!field) {
+        return;
+    }
+    nextTick(() => {
+        const input = document.getElementById(`start-identity-${field === 'kelas' ? 'class' : field}`);
+        input?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        input?.focus({ preventScroll: true });
+    });
+};
+
 const identityPayload = () => ({
     respondent_name: identity.name.trim() || null,
     respondent_class: identity.kelas || null,
+    respondent_number: identity.number.trim() || null,
+    respondent_school: identity.school.trim() || null,
 });
 let autoSaveTimeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -458,6 +560,7 @@ const syncDraftToServer = async () => {
                 respondent_identifier: respondentIdentifier,
                 answers: answers.value,
                 doubts: doubtfulIds.value,
+                ...(hasScoreEntry.value ? { scores: scoresPayload() } : {}),
                 pending_since: unsyncedSince,
             },
             { timeout: REQUEST_TIMEOUT_MS },
@@ -512,11 +615,74 @@ const clearDraft = () => {
         localStorage.removeItem(draftSavedAtKey);
         localStorage.removeItem(draftIdentityKey);
         localStorage.removeItem(doubtsKey);
+        localStorage.removeItem(scoresKey);
         autoSaveStatus.value = 'idle';
     } catch {
         // ignore
     }
 };
+
+/*
+ * Pratinjau: the teacher looks at the exam as a student sees it. "Tutup pratinjau" ends it on the
+ * server (nothing is handed in, the next preview starts afresh) and shows when it was opened and
+ * closed and how long it took.
+ */
+const previewOpenedAt = props.preview ? new Date(props.preview.openedAt).getTime() : 0;
+const previewSeconds = ref(0);
+const isClosingPreview = ref(false);
+const previewCloseError = ref('');
+let previewClockTimer: ReturnType<typeof setInterval> | null = null;
+
+const updatePreviewSeconds = () => {
+    previewSeconds.value = Math.max(0, Math.floor((serverNow() - previewOpenedAt) / 1000));
+};
+
+/** "4:05", or "1:02:09" after an hour. */
+const previewClock = computed(() => {
+    const hours = Math.floor(previewSeconds.value / 3600);
+    const minutes = Math.floor((previewSeconds.value % 3600) / 60);
+    const seconds = String(previewSeconds.value % 60).padStart(2, '0');
+
+    return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
+});
+
+const closePreview = async () => {
+    if (!props.preview || isClosingPreview.value) {
+        return;
+    }
+    isClosingPreview.value = true;
+    previewCloseError.value = '';
+
+    try {
+        const response = await axios.post(
+            props.preview.closeUrl,
+            { session_token: props.session?.token ?? '' },
+            { timeout: REQUEST_TIMEOUT_MS, headers: { Accept: 'application/json' } },
+        );
+        // The answers of a preview are not kept: the next preview starts empty.
+        clearDraft();
+        // Replaced, so going back does not return to the closed preview.
+        router.visit(response.data.url, { replace: true });
+    } catch (error: any) {
+        isClosingPreview.value = false;
+        previewCloseError.value = isNetworkFailure(error)
+            ? 'Server tidak terjangkau. Periksa koneksi, lalu tekan Tutup pratinjau lagi.'
+            : (error.response?.data?.message || 'Pratinjau gagal ditutup. Coba lagi.');
+    }
+};
+
+onMounted(() => {
+    if (props.preview) {
+        updatePreviewSeconds();
+        previewClockTimer = setInterval(updatePreviewSeconds, 1000);
+    }
+});
+
+onUnmounted(() => {
+    if (previewClockTimer) {
+        clearInterval(previewClockTimer);
+    }
+});
 
 watch(
     answers,
@@ -538,6 +704,22 @@ watch(
         }, 500);
     },
     { deep: true }
+);
+
+watch(
+    typedScores,
+    (scores) => {
+        if (isSubmitted.value) return;
+        hasUnsyncedDraft = true;
+        noteUnsyncedChange();
+        scheduleServerDraftSync();
+        try {
+            localStorage.setItem(scoresKey, JSON.stringify(scores));
+        } catch {
+            // ignore storage error
+        }
+    },
+    { deep: true },
 );
 
 watch(email, (newVal) => {
@@ -624,7 +806,15 @@ const hasPendingLock = () => {
     }
 };
 
-type LockState = { lock_on_blur?: boolean; locked?: boolean; unlock_requested?: boolean };
+type LockState = {
+    lock_on_blur?: boolean;
+    locked?: boolean;
+    unlock_requested?: boolean;
+    submitted?: boolean;
+    // The end of the attempt on the server, which the teacher may move ("Tambah waktu"), and the server's clock.
+    expires_at?: string | null;
+    server_time?: string;
+};
 
 // The answers on the page when the student left, sent with the lock (also later, when it went offline).
 let answersWhenLeft: Record<number, any> | null = null;
@@ -662,6 +852,8 @@ const refreshLockState = async () => {
                   params: { session_token: props.session?.token, returning: returningAs, unsynced_since: unsyncedSince ?? 0 },
                   timeout: REQUEST_TIMEOUT_MS,
               });
+        // First, so a hand-in withdrawn by extra time is not sent again when the connection is back.
+        followExamEnd(response.data);
         if (!isServerReachable.value) {
             markServerReachable(true);
             onConnectionRestored();
@@ -765,6 +957,7 @@ const probeLock = async () => {
     const version = lockVersion;
     try {
         const response = await axios.post(`/forms/${props.quizForm.slug}/lock`, lockPayload(), { timeout: REQUEST_TIMEOUT_MS });
+        followExamEnd(response.data);
         if (version !== lockVersion || isSubmitted.value || isSubmitting.value) {
             return;
         }
@@ -997,16 +1190,6 @@ const hasExamStarted = computed<boolean>(() => !props.session?.token || examStar
 
 const isStartModalOpen = computed<boolean>(() => !props.accessRestricted && !isSubmitted.value && !hasExamStarted.value);
 
-const formatCountdown = (remaining: number): string => {
-    const totalSeconds = Math.floor(remaining / 1000);
-    const hrs = Math.floor(totalSeconds / 3600);
-    const mins = Math.floor((totalSeconds % 3600) / 60);
-    const secs = totalSeconds % 60;
-    const pad = (value: number) => value.toString().padStart(2, '0');
-
-    return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
-};
-
 const startCountdown = () => {
     let endTime: number | null = null;
     let clockOffset = 0;
@@ -1037,7 +1220,7 @@ const startCountdown = () => {
 
         if (remaining <= 0) {
             timeRemaining.value = 0;
-            formattedTime.value = '00:00';
+            formattedTime.value = formatCountdown(0);
             if (timerInterval) {
                 clearInterval(timerInterval);
                 timerInterval = null;
@@ -1054,6 +1237,73 @@ const startCountdown = () => {
 
     updateTimer();
     timerInterval = setInterval(updateTimer, 1000);
+};
+
+/** Milliseconds until the attempt ends by the server's clock; 0 without an end set by the server. */
+const examRemainingMs = (): number =>
+    examExpiresAt.value ? Math.max(0, new Date(examExpiresAt.value).getTime() - (Date.now() + examClockOffset)) : 0;
+
+// "Waktu ujian ditambah 10 menit": shown for a moment when the teacher gives extra time.
+const extraTimeNotice = ref('');
+let extraTimeNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/*
+ * Tambah waktu: the teacher may give extra minutes while the exam runs, for example after the server
+ * was down while the timers kept running. Every status answer tells the end of the attempt; when it
+ * moves, the countdown follows without a reload. A page whose time had already run out takes back
+ * its hand-in and lets the student continue.
+ */
+const applyExamEnd = (expiresAt: string, serverTime?: string) => {
+    const previousEnd = examExpiresAt.value ? new Date(examExpiresAt.value).getTime() : null;
+    examExpiresAt.value = expiresAt;
+    if (serverTime) {
+        examClockOffset = new Date(serverTime).getTime() - Date.now();
+    }
+    const addedMinutes = previousEnd !== null ? Math.round((new Date(expiresAt).getTime() - previousEnd) / 60000) : 0;
+    if (examRemainingMs() > 0) {
+        // Answers given from now on are saved on the server again.
+        isServerDraftSealed = false;
+        withdrawTimeoutHandIn();
+        if (addedMinutes > 0) {
+            extraTimeNotice.value = `Waktu ujian ditambah ${addedMinutes} menit. Silakan lanjutkan mengerjakan.`;
+            if (extraTimeNoticeTimer) {
+                clearTimeout(extraTimeNoticeTimer);
+            }
+            extraTimeNoticeTimer = setTimeout(() => (extraTimeNotice.value = ''), 8000);
+        }
+    }
+    if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+    }
+    startCountdown();
+};
+
+/** Follow the end of the attempt told by a status or lock answer. */
+const followExamEnd = (state: LockState | undefined) => {
+    if (!hasExamBegun || isSubmitted.value || state?.submitted || !state?.expires_at || !examExpiresAt.value) {
+        return;
+    }
+    if (new Date(state.expires_at).getTime() !== new Date(examExpiresAt.value).getTime()) {
+        applyExamEnd(state.expires_at, state.server_time);
+    }
+};
+
+/** The hand-in started when the time ran out is taken back: the student has time again. */
+const withdrawTimeoutHandIn = () => {
+    if (!pendingSubmission.value?.isTimeout) {
+        return;
+    }
+    pendingSubmission.value = null;
+    submissionError.value = '';
+    submissionNotice.value = '';
+    if (submissionRetryTimer) {
+        clearTimeout(submissionRetryTimer);
+        submissionRetryTimer = null;
+    }
+    if (hasUnsyncedDraft) {
+        scheduleServerDraftSync();
+    }
 };
 
 const beginExam = (questions: Question[]) => {
@@ -1085,7 +1335,13 @@ const startExam = async () => {
     if (!isTokenTyped) {
         showExamTokenError(normalizedExamToken.value ? `Token terdiri dari ${EXAM_TOKEN_LENGTH} huruf.` : 'Masukkan token dari pengawas.');
     }
-    if (!isIdentityValid || !isTokenTyped) {
+    if (!isIdentityValid) {
+        // Said by the button too: the fields may be out of sight in the scrolling box.
+        startExamError.value = isInterview.value ? 'Tulis data calon yang diwawancarai terlebih dahulu.' : 'Lengkapi identitas peserta terlebih dahulu.';
+        focusIdentityProblem();
+        return;
+    }
+    if (!isTokenTyped) {
         startExamError.value = '';
         return;
     }
@@ -1110,6 +1366,8 @@ const startExam = async () => {
                 // As stored (and tidied) by the server, which locks it from now on.
                 identity.name = response.data.session.respondent_name ?? identity.name;
                 identity.kelas = response.data.session.respondent_class ?? identity.kelas;
+                identity.number = response.data.session.respondent_number ?? identity.number;
+                identity.school = response.data.session.respondent_school ?? identity.school;
                 email.value = response.data.session.respondent_email ?? email.value;
                 identityLocked.value = true;
             }
@@ -1136,7 +1394,8 @@ const startExam = async () => {
                 break;
             }
             if (status === 422 && applyIdentityErrors(error.response?.data?.errors)) {
-                startExamError.value = 'Periksa kembali identitas Anda.';
+                startExamError.value = isInterview.value ? 'Periksa kembali data calon.' : 'Periksa kembali identitas Anda.';
+                focusIdentityProblem();
                 break;
             }
             if (status && status !== 429 && status < 500) {
@@ -1154,7 +1413,7 @@ const startExam = async () => {
 
     // A wrong token is told at the token field.
     if (!startExamError.value && !examTokenError.value) {
-        startExamError.value = 'Server ujian belum terjangkau. Periksa koneksi Wi-Fi, lalu tekan "Kerjakan Sekarang" lagi.';
+        startExamError.value = `Server ujian belum terjangkau. Periksa koneksi Wi-Fi, lalu tekan "${startButtonLabel.value}" lagi.`;
     }
     isStartingExam.value = false;
 };
@@ -1182,27 +1441,38 @@ const examDurationLabel = computed<string>(() => {
 });
 
 /* How many times the student may take the quiz, and which attempt this is. */
-const maxAttempts = computed<number | null>(() => props.attempts?.max ?? (props.quizForm.settings.limitOneResponse ? 1 : null));
+// Mode pewawancara has no limit: one questionnaire for every candidate.
+const maxAttempts = computed<number | null>(() =>
+    isInterview.value ? null : (props.attempts?.max ?? (props.quizForm.settings.limitOneResponse ? 1 : null)),
+);
 const attemptNumber = computed<number>(() => (props.attempts?.used ?? 0) + 1);
 // After handing this attempt in: the attempts still left (null: no limit).
 const attemptsLeftAfterThis = computed<number | null>(() => (maxAttempts.value === null ? null : Math.max(0, maxAttempts.value - attemptNumber.value)));
 
+/** Mode pewawancara: the interviewer starts the interview of a candidate, not an exam of their own. */
+const startButtonLabel = computed<string>(() => (isInterview.value ? 'Mulai Wawancara' : 'Kerjakan Sekarang'));
+
 /** Rules shown before the exam starts, derived from how the teacher configured the quiz. */
 const examRules = computed<string[]>(() => {
     const settings = props.quizForm.settings;
-    const rules = ['Baca setiap soal dengan teliti dan kerjakan secara mandiri.'];
+    const rules = [
+        isInterview.value
+            ? `Tulis data calon di atas, lalu tekan "${startButtonLabel.value}". Satu isian untuk satu calon; setelah dikirim, isian berikutnya untuk calon lain.`
+            : 'Baca setiap soal dengan teliti dan kerjakan secara mandiri.',
+    ];
 
     if (requiresExamToken.value) {
-        rules.push(`Ketik token ${EXAM_TOKEN_LENGTH} huruf yang ditampilkan pengawas di kolom Token, lalu tekan "Kerjakan Sekarang". Token berganti berkala.`);
+        rules.push(`Ketik token ${EXAM_TOKEN_LENGTH} huruf yang ditampilkan pengawas di kolom Token, lalu tekan "${startButtonLabel.value}". Token berganti berkala.`);
     }
 
     rules.push(
         examTimeLimitMinutes.value
-            ? `Waktu ${examDurationLabel.value} mulai berjalan saat Anda menekan "Kerjakan Sekarang" dan tetap berjalan walau halaman ditutup. Jawaban terkirim otomatis ketika waktu habis.`
+            ? `Waktu ${examDurationLabel.value} mulai berjalan saat Anda menekan "${startButtonLabel.value}" dan tetap berjalan walau halaman ditutup. Jawaban terkirim otomatis ketika waktu habis.`
             : 'Tidak ada batas waktu. Setelah selesai, tekan "Kirim Jawaban" agar jawaban tercatat.',
     );
 
-    if (canMarkDoubt.value) {
+    // Marking answers to look at again is for students checking their own work.
+    if (canMarkDoubt.value && !isInterview.value) {
         rules.push(
             'Belum yakin dengan jawaban? Tekan "Ragu-ragu" pada soal itu: nomornya menjadi kuning di panel Nomor Soal agar mudah diperiksa lagi. Tandai dengan jujur, karena guru memakainya untuk melihat bagian yang belum dipahami.',
         );
@@ -1334,6 +1604,36 @@ const onPathIds = computed<Set<number> | null>(() => {
 const isOnPath = (question: Question): boolean => onPathIds.value === null || onPathIds.value.has(question.id);
 const answerableQuestions = computed<Question[]>(() => displayQuestions.value.filter((question) => !isContentItem(question) && isOnPath(question)));
 /** The answers (and "Ragu-ragu" marks) of the questions on the student's way only. */
+const isScoreEntryQuestion = (question: Question): boolean => Array.isArray(question.scoreMaxima) && question.scoreMaxima.length > 0;
+const hasScoreEntry = computed<boolean>(() => displayQuestions.value.some(isScoreEntryQuestion));
+const typedScoreOf = (question: Question, option: string): string => typedScores.value[String(question.id)]?.[option] ?? '';
+const setTypedScore = (question: Question, option: string, value: string) => {
+    const id = String(question.id);
+    typedScores.value = { ...typedScores.value, [id]: { ...(typedScores.value[id] ?? {}), [option]: value } };
+};
+/** The choices made in a question whose scores are typed, each with its maximum. */
+const choicesMadeOf = (question: Question): { option: string; maximum: number }[] => {
+    const answer = answers.value[question.id];
+    const chosen: unknown[] = question.type === 'Checkboxes' ? (Array.isArray(answer) ? answer : []) : [answer];
+
+    return question.options
+        .map((option, index) => ({ option, maximum: question.scoreMaxima?.[index] ?? 0 }))
+        .filter(({ option }) => chosen.includes(option));
+};
+const isTypedScoreValid = (value: string, maximum: number): boolean => {
+    const text = value.trim().replace(',', '.');
+
+    return /^\d+(\.\d+)?$/.test(text) && Number(text) <= maximum;
+};
+/** The typed scores of the choices made, as handed in (the server reads a decimal comma too). */
+const scoresPayload = (): Record<string, Record<string, string>> =>
+    Object.fromEntries(
+        displayQuestions.value
+            .filter(isScoreEntryQuestion)
+            .map((question) => [String(question.id), Object.fromEntries(choicesMadeOf(question).map(({ option }) => [option, typedScoreOf(question, option)]))])
+            .filter(([, choices]) => Object.keys(choices).length > 0),
+    );
+
 const answersOnPath = (): Record<number, any> =>
     onPathIds.value === null ? answers.value : Object.fromEntries(Object.entries(answers.value).filter(([id]) => onPathIds.value!.has(Number(id))));
 const doubtsOnPath = (): string[] => (onPathIds.value === null ? doubtfulIds.value : doubtfulIds.value.filter((id) => onPathIds.value!.has(Number(id))));
@@ -1425,6 +1725,13 @@ const totalAnsweredCount = computed<number>(() => {
 const unansweredRequiredQuestions = computed<Question[]>(() => {
     return answerableQuestions.value.filter((q) => q.required && !isQuestionAnswered(q));
 });
+
+/** Mode pewawancara: questions with a choice made whose score is missing or out of range. */
+const questionsMissingScores = computed<Question[]>(() =>
+    answerableQuestions.value.filter(
+        (question) => isScoreEntryQuestion(question) && choicesMadeOf(question).some(({ option, maximum }) => !isTypedScoreValid(typedScoreOf(question, option), maximum)),
+    ),
+);
 
 /*
  * Floating question navigator. On wide screens it is docked beside the questions (left by default,
@@ -1609,6 +1916,13 @@ const goToQuestion = (questionId: number) => {
     });
 };
 
+const goToFirstMissingScore = () => {
+    if (questionsMissingScores.value.length > 0) {
+        showSubmitConfirmModal.value = false;
+        goToQuestion(questionsMissingScores.value[0].id);
+    }
+};
+
 const goToFirstUnansweredRequired = () => {
     if (unansweredRequiredQuestions.value.length === 0) {
         return;
@@ -1659,7 +1973,7 @@ const goToFirstDoubtful = () => {
  */
 const ANSWER_FILE_ACCEPT = 'image/*,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.txt';
 const MAX_ANSWER_FILES = 5;
-type AnswerFileValue = { id: string; name: string; size: number; type: string | null };
+type AnswerFileValue = { id: string; name: string; size: number; type: string | null; duration?: number };
 const maxUploadMb = computed<number>(() => {
     const limit = Number(props.quizForm.settings.maxUploadSize);
     return limit >= 1 ? Math.min(40, limit) : 10;
@@ -1669,6 +1983,44 @@ const uploadErrors = reactive<Record<string, string>>({});
 const filesOf = (question: Question): AnswerFileValue[] => (Array.isArray(answers.value[question.id]) ? answers.value[question.id] : []);
 const isUploadingFor = (question: Question) => uploadProgress[question.id] !== undefined;
 const formatFileSize = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
+/** Sends one file (or recording) of a question to the server; null when it did not get there. */
+const sendAnswerFile = async (question: Question, file: File): Promise<AnswerFileValue | null> => {
+    if (!props.session?.token) {
+        return null;
+    }
+    const body = new FormData();
+    body.append('session_token', props.session.token);
+    body.append('question_id', String(question.id));
+    body.append('file', file);
+    uploadProgress[question.id] = 0;
+    try {
+        const response = await axios.post(`/forms/${props.quizForm.slug}/answer-files`, body, {
+            timeout: 180000,
+            onUploadProgress: (progress) => {
+                if (progress.total) {
+                    uploadProgress[question.id] = Math.round((progress.loaded / progress.total) * 100);
+                }
+            },
+        });
+        markServerReachable(true);
+
+        return response.data.file as AnswerFileValue;
+    } catch (error: any) {
+        if (error?.response?.status === 419) {
+            await refreshCsrfToken();
+        }
+        const data = error?.response?.data;
+        uploadErrors[question.id] =
+            data?.errors?.file?.[0] ??
+            data?.message ??
+            (isNetworkFailure(error) ? 'Belum terkirim: periksa koneksi Wi-Fi, lalu coba lagi.' : 'Belum terkirim. Coba lagi.');
+
+        return null;
+    } finally {
+        delete uploadProgress[question.id];
+    }
+};
 
 const uploadAnswerFiles = async (question: Question, event: Event) => {
     const input = event.target as HTMLInputElement;
@@ -1689,36 +2041,50 @@ const uploadAnswerFiles = async (question: Question, event: Event) => {
             continue;
         }
 
-        const body = new FormData();
-        body.append('session_token', props.session.token);
-        body.append('question_id', String(question.id));
-        body.append('file', file);
-        uploadProgress[question.id] = 0;
-        try {
-            const response = await axios.post(`/forms/${props.quizForm.slug}/answer-files`, body, {
-                timeout: 120000,
-                onUploadProgress: (progress) => {
-                    if (progress.total) {
-                        uploadProgress[question.id] = Math.round((progress.loaded / progress.total) * 100);
-                    }
-                },
-            });
-            answers.value = { ...answers.value, [question.id]: [...filesOf(question), response.data.file] };
-            markServerReachable(true);
-        } catch (error: any) {
-            if (error?.response?.status === 419) {
-                await refreshCsrfToken();
-            }
-            const data = error?.response?.data;
-            uploadErrors[question.id] =
-                data?.errors?.file?.[0] ??
-                data?.message ??
-                (isNetworkFailure(error) ? 'Berkas belum terkirim: periksa koneksi Wi-Fi, lalu pilih berkasnya lagi.' : 'Berkas belum terkirim. Coba lagi.');
-        } finally {
-            delete uploadProgress[question.id];
+        const sent = await sendAnswerFile(question, file);
+        if (sent) {
+            answers.value = { ...answers.value, [question.id]: [...filesOf(question), sent] };
         }
     }
 };
+
+/*
+ * "Voice answer" questions (Jawaban Suara), like the speaking part of a TOEFL test: the student
+ * records (or picks a sound file); the recording goes to the server at once, where it is
+ * compressed, and is the answer. Recording again replaces it. Until the page is left the student
+ * can listen to it from the device itself, without loading it again.
+ */
+const MAX_VOICE_MB = 20;
+const voicePreviews = reactive<Record<string, string>>({});
+const reRecording = reactive<Record<string, boolean>>({});
+const voiceAnswerOf = (question: Question): AnswerFileValue | null => filesOf(question)[0] ?? null;
+
+const submitVoiceAnswer = async (question: Question, file: File) => {
+    if (isLocked.value || isSubmitted.value || !props.session?.token) {
+        return;
+    }
+    uploadErrors[question.id] = '';
+    if (file.size > Math.max(MAX_VOICE_MB, maxUploadMb.value) * 1024 * 1024) {
+        uploadErrors[question.id] = `Rekaman terlalu besar: paling besar ${Math.max(MAX_VOICE_MB, maxUploadMb.value)} MB.`;
+        return;
+    }
+
+    const sent = await sendAnswerFile(question, file);
+    if (!sent) {
+        return;
+    }
+    if (voicePreviews[question.id]) {
+        URL.revokeObjectURL(voicePreviews[question.id]);
+    }
+    voicePreviews[question.id] = URL.createObjectURL(file);
+    reRecording[question.id] = false;
+    answers.value = { ...answers.value, [question.id]: [sent] };
+};
+
+onUnmounted(() => Object.values(voicePreviews).forEach((url) => URL.revokeObjectURL(url)));
+
+/** Batas putar: counted per attempt, so a reload does not give the plays back. */
+const mediaPlayKey = (question: Question, index: number) => `${props.quizForm.id}_${props.session?.token ?? 'tamu'}:${question.id}:${index}`;
 
 const removeAnswerFile = (question: Question, fileId: string) => {
     if (isLocked.value || isSubmitted.value) {
@@ -1787,7 +2153,7 @@ const openSubmitConfirmation = () => {
 };
 
 const confirmAndSubmit = () => {
-    if (unansweredRequiredQuestions.value.length > 0) {
+    if (unansweredRequiredQuestions.value.length > 0 || questionsMissingScores.value.length > 0) {
         return;
     }
     showSubmitConfirmModal.value = false;
@@ -1987,6 +2353,11 @@ const sendAnswers = async (isTimeout: boolean) => {
 
     try {
         for (let attempt = 1; attempt <= MAX_SUBMIT_ATTEMPTS; attempt++) {
+            // The teacher gave extra time while this hand-in was being retried: the student continues.
+            if (isTimeout && examRemainingMs() > 0) {
+                withdrawTimeoutHandIn();
+                return;
+            }
             try {
                 submitTries++;
                 const response = await axios.post(props.quizForm.submitUrl, submissionPayload(isTimeout), {
@@ -1999,6 +2370,15 @@ const sendAnswers = async (isTimeout: boolean) => {
                 return;
             } catch (error: any) {
                 const status: number | undefined = error?.response?.status;
+
+                // The teacher gave extra time this page had not heard of yet: nothing was handed in.
+                if (status === 409 && isTimeout && error.response.data?.extra_time && error.response.data?.expires_at) {
+                    markServerReachable(true);
+                    applyExamEnd(error.response.data.expires_at, error.response.data.server_time);
+                    if (!pendingSubmission.value) {
+                        return;
+                    }
+                }
 
                 if (status === 422) {
                     pendingSubmission.value = null;
@@ -2073,6 +2453,7 @@ const submissionPayload = (isTimeout: boolean) => ({
     ...identityPayload(),
     answers: answersOnPath(),
     doubts: doubtsOnPath(),
+    ...(hasScoreEntry.value ? { scores: scoresPayload() } : {}),
     respondent_identifier: respondentIdentifier,
     session_token: props.session?.token ?? null,
     is_timeout: isTimeout,
@@ -2239,6 +2620,26 @@ const submitAnotherResponse = () => {
         </div>
     </Transition>
 
+    <!-- Tambah waktu: the teacher gave extra time, the countdown already shows it -->
+    <Transition
+        enter-active-class="transition duration-200 ease-out"
+        enter-from-class="translate-y-2 opacity-0"
+        leave-active-class="transition duration-150 ease-in"
+        leave-to-class="translate-y-2 opacity-0"
+    >
+        <div
+            v-if="extraTimeNotice"
+            role="status"
+            aria-live="polite"
+            class="fixed inset-x-4 top-14 z-[110] mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-indigo-200 bg-white p-3.5 text-left shadow-[0_12px_32px_rgba(15,23,42,0.18)] sm:top-28 lg:bottom-6 lg:top-auto"
+        >
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+                <Clock class="h-5 w-5" />
+            </div>
+            <p class="text-sm font-bold text-slate-900">{{ extraTimeNotice }}</p>
+        </div>
+    </Transition>
+
     <!-- Countdown timer: a slim bar across the top on phones, a floating card on larger screens -->
     <div
         v-if="hasCountdownTimer"
@@ -2254,7 +2655,47 @@ const submitAnotherResponse = () => {
                 :class="{ 'text-red-400': timeRemaining < 60000 }"
                 >Sisa Waktu</span
             >
-            <span class="font-mono text-base font-black leading-none sm:block sm:text-lg">{{ formattedTime }}</span>
+            <span class="whitespace-nowrap text-base font-black leading-none tabular-nums sm:block sm:text-lg" data-testid="countdown">{{ formattedTime }}</span>
+        </div>
+    </div>
+
+    <!-- Pratinjau: the teacher's preview, closed from here at any time (also over the rules and the lock screen).
+         On phones above the Nomor Soal button, on large screens on the side away from the number panel. -->
+    <div
+        v-if="preview && !accessRestricted && !(isQuestionDrawerOpen && !isDesktopViewport)"
+        :class="[
+            'fixed z-[105] flex max-w-[calc(100vw-2rem)] flex-col gap-1.5',
+            isQuestionNavAvailable ? 'bottom-20 lg:bottom-4' : 'bottom-4',
+            isQuestionNavAvailable && questionNavSide === 'left' ? 'right-4 items-end' : 'left-4 items-start',
+        ]"
+        data-testid="preview-bar"
+    >
+        <p
+            v-if="previewCloseError"
+            class="max-w-xs rounded-2xl border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 shadow-lg"
+            role="alert"
+        >
+            {{ previewCloseError }}
+        </p>
+        <div class="flex items-center gap-2.5 rounded-full border border-indigo-200 bg-white/95 py-1.5 pl-3.5 pr-1.5 shadow-lg backdrop-blur">
+            <Eye class="h-4 w-4 shrink-0 text-indigo-600" />
+            <div class="min-w-0 leading-tight">
+                <p class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">Pratinjau</p>
+                <p class="whitespace-nowrap text-xs font-semibold tabular-nums text-slate-600" :title="`Dibuka pukul ${preview.openedAtLabel}`">
+                    <span class="hidden sm:inline">Dibuka {{ preview.openedAtLabel }} · </span><span data-testid="preview-clock">{{ previewClock }}</span>
+                </p>
+            </div>
+            <button
+                type="button"
+                class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-slate-800 active:scale-95 disabled:cursor-wait disabled:opacity-70"
+                :disabled="isClosingPreview"
+                data-testid="close-preview"
+                @click="closePreview"
+            >
+                <LoaderCircle v-if="isClosingPreview" class="h-3.5 w-3.5 animate-spin" />
+                <X v-else class="h-3.5 w-3.5" />
+                <span>{{ isClosingPreview ? 'Menutup...' : 'Tutup pratinjau' }}</span>
+            </button>
         </div>
     </div>
 
@@ -2362,12 +2803,18 @@ const submitAnotherResponse = () => {
                     <ListChecks class="h-4 w-4" /> Lihat Hasil
                 </a>
                 <button
-                    v-if="(quizForm.settings.showSubmitAnotherResponse ?? true) && attemptsLeftAfterThis !== 0"
+                    v-if="isInterview || ((quizForm.settings.showSubmitAnotherResponse ?? true) && attemptsLeftAfterThis !== 0)"
                     type="button"
                     class="mt-6 rounded-2xl border border-slate-300 px-5 py-3 font-bold text-slate-700 transition hover:bg-slate-50"
                     @click="submitAnotherResponse"
                 >
-                    {{ attemptsLeftAfterThis === null ? 'Kirim jawaban lagi' : `Kerjakan lagi (sisa ${attemptsLeftAfterThis} kesempatan)` }}
+                    {{
+                        isInterview
+                            ? 'Isi untuk calon berikutnya'
+                            : attemptsLeftAfterThis === null
+                              ? 'Kirim jawaban lagi'
+                              : `Kerjakan lagi (sisa ${attemptsLeftAfterThis} kesempatan)`
+                    }}
                 </button>
                 <p v-else-if="maxAttempts !== null && maxAttempts > 1" class="mt-4 text-sm font-semibold text-slate-500">
                     Semua {{ maxAttempts }} kesempatan mengerjakan sudah dipakai.
@@ -2417,13 +2864,15 @@ const submitAnotherResponse = () => {
                             </span>
                         </div>
                     </div>
-                    <RichContent
-                        v-if="quizForm.description && (!isPaginated || currentPage === 1)"
-                        :content="quizForm.description"
-                        as="p"
-                        class="af-description mt-3 text-slate-500"
-                        :style="{ fontFamily: quizForm.settings.answerFont ?? 'inherit' }"
-                    />
+                    <CollapsibleContent v-if="quizForm.description && (!isPaginated || currentPage === 1)" class="mt-3" data-testid="form-description">
+                        <RichContent
+                            :content="quizForm.description"
+                            lists
+                            as="p"
+                            class="af-description text-slate-500"
+                            :style="{ fontFamily: quizForm.settings.answerFont ?? 'inherit' }"
+                        />
+                    </CollapsibleContent>
                 </div>
             </section>
 
@@ -2433,7 +2882,9 @@ const submitAnotherResponse = () => {
                 class="mx-auto mt-4 flex max-w-3xl items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-600 shadow-sm"
             >
                 <UserRound class="h-4 w-4 shrink-0 text-indigo-600" />
-                <span class="min-w-0 truncate">Peserta: <strong class="text-slate-900">{{ identitySummary }}</strong></span>
+                <span class="min-w-0 truncate"
+                    >{{ isInterview ? 'Calon' : 'Peserta' }}: <strong class="text-slate-900">{{ identitySummary }}</strong></span
+                >
             </div>
             <section
                 v-if="hasExamStarted && identityEditable && (!isPaginated || currentPage === 1)"
@@ -2442,13 +2893,18 @@ const submitAnotherResponse = () => {
             >
                 <h2 class="flex items-center gap-2 text-base font-semibold text-slate-900">
                     <UserRound class="h-5 w-5 text-indigo-600" />
-                    Identitas Peserta
+                    {{ isInterview ? 'Data Calon' : 'Identitas Peserta' }}
                 </h2>
-                <p class="mt-1 text-sm text-slate-500">Isi sebelum mengirim jawaban.</p>
+                <p class="mt-1 text-sm text-slate-500">
+                    {{ isInterview ? 'Tulis data calon yang diwawancarai sebelum mengirim.' : 'Isi sebelum mengirim jawaban.' }}
+                </p>
                 <RespondentIdentityFields
                     v-model:name="identity.name"
                     v-model:kelas="identity.kelas"
                     v-model:email="email"
+                    v-model:number="identity.number"
+                    v-model:school="identity.school"
+                    :interview="isInterview"
                     :fields="identityFields"
                     :classes="quizForm.respondentClasses ?? []"
                     :errors="identityErrors"
@@ -2514,7 +2970,7 @@ const submitAnotherResponse = () => {
                             Soal {{ getQuestionNumber(question.id) }}
                         </span>
                         <span
-                            v-if="quizForm.settings.isQuiz !== false && question.points"
+                            v-if="quizForm.settings.isQuiz !== false && !quizForm.settings.optionScoring && question.points"
                             class="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700"
                         >
                             {{ question.points }} Poin
@@ -2569,7 +3025,25 @@ const submitAnotherResponse = () => {
                                 'justify-end': media.align === 'right',
                             }"
                         >
+                            <!-- Audio: loads only when played; with a limit, like a TOEFL listening test -->
+                            <div v-if="media.type === 'audio' && media.url" class="w-full" data-testid="question-audio">
+                                <AudioPlayer
+                                    :src="media.url"
+                                    :duration="media.duration"
+                                    :max-plays="media.maxPlays ?? 0"
+                                    :play-key="mediaPlayKey(question, idx)"
+                                    :label="media.caption || `audio soal ${getQuestionNumber(question.id)}`"
+                                />
+                                <p v-if="media.caption || (media.maxPlays ?? 0) > 0" class="mt-1.5 px-1 text-xs text-slate-500">
+                                    <span v-if="media.caption" class="italic">{{ media.caption }}</span>
+                                    <span v-if="media.caption && (media.maxPlays ?? 0) > 0"> · </span>
+                                    <span v-if="(media.maxPlays ?? 0) > 0" class="font-semibold text-amber-700"
+                                        >Audio hanya bisa diputar {{ media.maxPlays }}×. Dengarkan baik-baik.</span
+                                    >
+                                </p>
+                            </div>
                             <div
+                                v-else-if="media.type !== 'audio'"
                                 class="overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 transition-all duration-200 hover:shadow-md"
                                 :style="{ width: media.width ?? '100%', maxWidth: '100%' }"
                             >
@@ -2669,15 +3143,27 @@ const submitAnotherResponse = () => {
                         @input="autoResizePublicTextarea($event)"
                         @keydown="handleShiftEnterKeydown($event)"
                     ></textarea>
-                    <select
-                        v-else-if="question.type === 'Drop-down'"
-                        :value="answers[question.id] ?? ''"
-                        class="mt-4 w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-800 outline-none focus:border-indigo-500 sm:mt-5"
-                        @change="answers[question.id] = ($event.target as HTMLSelectElement).value"
-                    >
-                        <option value="" disabled>Pilih jawaban</option>
-                        <option v-for="option in question.options" :key="option" :value="option">{{ stripRichFormatting(option) }}</option>
-                    </select>
+                    <div v-else-if="question.type === 'Drop-down'" class="mt-4 sm:mt-5">
+                        <select
+                            :value="answers[question.id] ?? ''"
+                            class="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-slate-800 outline-none focus:border-indigo-500"
+                            @change="answers[question.id] = ($event.target as HTMLSelectElement).value"
+                        >
+                            <option value="" disabled>Pilih jawaban</option>
+                            <option v-for="(option, optionIndex) in question.options" :key="option" :value="option">
+                                {{ stripRichFormatting(option) }}{{ isScoreEntryQuestion(question) ? ` (maks. ${question.scoreMaxima?.[optionIndex] ?? 0})` : '' }}
+                            </option>
+                        </select>
+                        <!-- Skor diisi pewawancara: the score of the choice made -->
+                        <InterviewScoreInput
+                            v-for="choice in isScoreEntryQuestion(question) ? choicesMadeOf(question) : []"
+                            :key="`score-${question.id}-${choice.option}`"
+                            :model-value="typedScoreOf(question, choice.option)"
+                            :maximum="choice.maximum"
+                            :label="`Skor ${stripRichFormatting(question.title)}: ${stripRichFormatting(choice.option)}`"
+                            @update:model-value="setTypedScore(question, choice.option, $event)"
+                        />
+                    </div>
                     <div
                         v-else-if="question.type === 'Linear scale'"
                         class="mt-4 flex flex-wrap items-center justify-center gap-2 rounded-2xl bg-slate-50 p-3 sm:mt-5 sm:justify-between sm:p-4"
@@ -2794,9 +3280,8 @@ const submitAnotherResponse = () => {
                     </div>
 
                     <div v-else-if="question.options?.length" class="mt-4 space-y-2.5 sm:mt-5 sm:space-y-3">
+                        <template v-for="(option, optionIndex) in question.options" :key="option">
                         <label
-                            v-for="(option, optionIndex) in question.options"
-                            :key="option"
                             :class="[
                                 'af-option flex cursor-pointer items-start gap-3 rounded-2xl border px-3.5 py-3 transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-indigo-300 sm:px-4',
                                 isOptionSelected(question, option) ? 'border-indigo-500 bg-indigo-50/70' : 'border-slate-200 hover:bg-slate-50',
@@ -2824,7 +3309,31 @@ const submitAnotherResponse = () => {
                                 <template v-else>{{ optionLetter(optionIndex) }}</template>
                             </span>
                             <RichContent :content="option" class="af-option-text min-w-0 flex-1 pt-0.5 text-[15px] leading-relaxed text-slate-800 sm:text-base" />
+                            <!-- The sound of the choice: playing it does not choose it -->
+                            <span v-if="question.optionAudio?.[optionIndex]?.url" class="shrink-0" @click.prevent.stop>
+                                <AudioPlayer
+                                    compact
+                                    :src="question.optionAudio[optionIndex]!.url"
+                                    :duration="question.optionAudio[optionIndex]!.duration"
+                                    :label="`pilihan ${optionLetter(optionIndex)}`"
+                                />
+                            </span>
+                            <span
+                                v-if="isScoreEntryQuestion(question)"
+                                class="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600"
+                                >maks. {{ (question.scoreMaxima?.[optionIndex] ?? 0).toLocaleString('id-ID') }}</span
+                            >
                         </label>
+                        <!-- Skor diisi pewawancara: the score of this choice, once it is made -->
+                        <InterviewScoreInput
+                            v-if="isScoreEntryQuestion(question) && isOptionSelected(question, option)"
+                            class="ml-10"
+                            :model-value="typedScoreOf(question, option)"
+                            :maximum="question.scoreMaxima?.[optionIndex] ?? 0"
+                            :label="`Skor ${stripRichFormatting(question.title)}: ${stripRichFormatting(option)}`"
+                            @update:model-value="setTypedScore(question, option, $event)"
+                        />
+                        </template>
                     </div>
                     <input
                         v-else-if="question.type === 'Date'"
@@ -2838,6 +3347,54 @@ const submitAnotherResponse = () => {
                         type="time"
                         class="mt-4 w-full rounded-2xl border border-slate-300 px-4 py-3 text-slate-800 outline-none focus:border-indigo-500 sm:mt-5 sm:w-auto"
                     />
+                    <div v-else-if="question.type === 'Voice answer'" class="mt-4 space-y-3 sm:mt-5" data-testid="voice-answer">
+                        <div
+                            v-if="voiceAnswerOf(question) && !reRecording[question.id]"
+                            class="space-y-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3.5"
+                        >
+                            <p class="flex items-center gap-2 text-sm font-bold text-emerald-800">
+                                <CheckCircle2 class="h-4 w-4" />
+                                Jawaban suara terkirim{{ voiceAnswerOf(question)?.duration ? ` · ${formatAudioTime(voiceAnswerOf(question)?.duration)}` : '' }}
+                            </p>
+                            <AudioPlayer
+                                v-if="voicePreviews[question.id]"
+                                :src="voicePreviews[question.id]"
+                                :duration="voiceAnswerOf(question)?.duration"
+                                label="rekaman jawaban Anda"
+                            />
+                            <button
+                                type="button"
+                                class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:border-rose-400 hover:text-rose-700 disabled:opacity-50"
+                                :disabled="isLocked"
+                                @click="reRecording[question.id] = true"
+                            >
+                                <Mic class="h-3.5 w-3.5" />
+                                Ganti suara
+                            </button>
+                        </div>
+                        <div v-else class="rounded-2xl border-2 border-dashed border-rose-200 bg-rose-50/30 p-4">
+                            <p class="mb-3 text-sm text-slate-600">
+                                Jawab dengan suara Anda<template v-if="question.maxDuration">, paling lama {{ durationLabel(question.maxDuration) }}</template>.
+                                Rekam jawaban dengan aplikasi perekam suara di HP, lalu tekan Upload suara dan pilih file rekamannya.
+                            </p>
+                            <AudioUpload
+                                :max-seconds="question.maxDuration ?? null"
+                                :busy="isUploadingFor(question)"
+                                :progress="uploadProgress[question.id] ?? null"
+                                :error="uploadErrors[question.id]"
+                                :disabled="isLocked"
+                                @picked="submitVoiceAnswer(question, $event)"
+                            />
+                            <button
+                                v-if="voiceAnswerOf(question)"
+                                type="button"
+                                class="mt-3 text-xs font-bold text-slate-500 underline-offset-2 hover:underline"
+                                @click="reRecording[question.id] = false"
+                            >
+                                Batal, pakai suara sebelumnya
+                            </button>
+                        </div>
+                    </div>
                     <div v-else-if="question.type === 'File upload'" class="mt-4 sm:mt-5">
                         <label
                             :class="[
@@ -3093,129 +3650,151 @@ const submitAnotherResponse = () => {
         </aside>
     </template>
 
-    <!-- Exam start confirmation: rules, number of questions and duration -->
+    <!--
+        Exam start confirmation: rules, number of questions and duration. The box keeps a space above
+        and below it on every screen; its content scrolls inside it, with the buttons always in view.
+    -->
     <div
         v-if="isStartModalOpen"
-        class="fixed inset-0 z-[80] flex items-start justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-sm sm:items-center"
+        class="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 px-3 py-4 backdrop-blur-sm sm:px-6 sm:py-10"
+        data-testid="exam-start-overlay"
     >
         <section
             role="dialog"
             aria-modal="true"
             aria-labelledby="exam-start-title"
-            class="af-card af-header my-4 w-full max-w-xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl"
+            class="af-card af-header flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl"
         >
-            <img v-if="design?.headerImage" :src="design.headerImage" alt="" class="af-header-image af-header-image-inset" />
-            <div :class="['h-3', themeClass]"></div>
-            <div class="p-6 sm:p-8">
-                <span class="inline-flex items-center gap-1.5 rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700">
-                    <ScrollText class="h-3.5 w-3.5" />
-                    Konfirmasi Ujian
-                </span>
-                <div v-if="design?.logo" class="mt-4 flex" :style="{ justifyContent: logoJustify(design) }">
-                    <img :src="design.logo" alt="Logo" class="af-logo" />
-                </div>
-                <h1
-                    id="exam-start-title"
-                    :class="['mt-3 text-2xl font-black leading-tight text-slate-900 sm:text-3xl', design ? 'af-title' : '']"
-                    :style="design ? undefined : { fontFamily: quizForm.settings.questionFont ?? 'inherit' }"
-                >
-                    <RichContent :content="quizForm.title" />
-                </h1>
-                <RichContent
-                    v-if="quizForm.description"
-                    :content="quizForm.description"
-                    as="p"
-                    class="mt-2 text-sm text-slate-500"
-                />
-
-                <div class="mt-5 grid grid-cols-2 gap-3">
-                    <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                            <ListChecks class="h-4 w-4 text-indigo-600" />
-                            Jumlah Soal
-                        </div>
-                        <p class="mt-1.5 text-2xl font-black text-slate-900">{{ examQuestionCount }} <span class="text-sm font-bold text-slate-500">soal</span></p>
-                        <p v-if="examRequiredCount > 0" class="mt-0.5 text-xs text-slate-500">{{ examRequiredCount }} soal wajib dijawab</p>
+            <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="exam-start-body">
+                <img v-if="design?.headerImage" :src="design.headerImage" alt="" class="af-header-image af-header-image-inset" />
+                <div :class="['h-3', themeClass]"></div>
+                <!-- A column, so the candidate's data comes first in Mode pewawancara and after the rules otherwise. -->
+                <div class="flex flex-col p-6 sm:p-8">
+                    <span
+                        class="inline-flex items-center gap-1.5 self-start rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700"
+                    >
+                        <ScrollText class="h-3.5 w-3.5" />
+                        {{ isInterview ? 'Konfirmasi Wawancara' : 'Konfirmasi Ujian' }}
+                    </span>
+                    <div v-if="design?.logo" class="mt-4 flex" :style="{ justifyContent: logoJustify(design) }">
+                        <img :src="design.logo" alt="Logo" class="af-logo" />
                     </div>
-                    <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                            <Clock class="h-4 w-4 text-indigo-600" />
-                            Durasi
+                    <h1
+                        id="exam-start-title"
+                        :class="['mt-3 text-2xl font-black leading-tight text-slate-900 sm:text-3xl', design ? 'af-title' : '']"
+                        :style="design ? undefined : { fontFamily: quizForm.settings.questionFont ?? 'inherit' }"
+                    >
+                        <RichContent :content="quizForm.title" />
+                    </h1>
+                    <CollapsibleContent v-if="quizForm.description" :collapsed-height="100" class="mt-2">
+                        <RichContent :content="quizForm.description" as="p" lists class="text-sm text-slate-500" />
+                    </CollapsibleContent>
+
+                    <!-- Mode pewawancara: the candidate is named first, in sight when the box opens. -->
+                    <div
+                        v-if="identityEditable"
+                        :class="['rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4 sm:p-5', isInterview ? 'mt-5' : 'order-1 mt-6']"
+                        data-testid="exam-start-identity"
+                    >
+                        <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-700">
+                            <UserRound class="h-4 w-4" />
+                            {{ isInterview ? 'Data Calon yang Diwawancarai' : 'Identitas Peserta' }}
+                        </h2>
+                        <p class="mt-1 text-xs text-slate-500">
+                            {{
+                                isInterview
+                                    ? 'Satu isian untuk satu calon. Data ini tidak dapat diubah setelah wawancara dimulai.'
+                                    : 'Isi dengan benar. Data ini tidak dapat diubah setelah ujian dimulai.'
+                            }}
+                        </p>
+                        <RespondentIdentityFields
+                            v-model:name="identity.name"
+                            v-model:kelas="identity.kelas"
+                            v-model:email="email"
+                            v-model:number="identity.number"
+                            v-model:school="identity.school"
+                            :interview="isInterview"
+                            :fields="identityFields"
+                            :classes="quizForm.respondentClasses ?? []"
+                            :errors="identityErrors"
+                            id-prefix="start-identity"
+                            class="mt-4"
+                        />
+                    </div>
+
+                    <div class="mt-5 grid grid-cols-2 gap-3">
+                        <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                            <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                                <ListChecks class="h-4 w-4 text-indigo-600" />
+                                Jumlah Soal
+                            </div>
+                            <p class="mt-1.5 text-2xl font-black text-slate-900">{{ examQuestionCount }} <span class="text-sm font-bold text-slate-500">soal</span></p>
+                            <p v-if="examRequiredCount > 0" class="mt-0.5 text-xs text-slate-500">{{ examRequiredCount }} soal wajib dijawab</p>
                         </div>
-                        <p class="mt-1.5 text-2xl font-black text-slate-900">{{ examDurationLabel }}</p>
-                        <p v-if="examTimeLimitMinutes" class="mt-0.5 text-xs text-slate-500">Dihitung sejak tombol mulai ditekan</p>
+                        <div class="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                            <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                                <Clock class="h-4 w-4 text-indigo-600" />
+                                Durasi
+                            </div>
+                            <p class="mt-1.5 text-2xl font-black text-slate-900">{{ examDurationLabel }}</p>
+                            <p v-if="examTimeLimitMinutes" class="mt-0.5 text-xs text-slate-500">Dihitung sejak tombol mulai ditekan</p>
+                        </div>
+                    </div>
+
+                    <div class="mt-6">
+                        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">{{ isInterview ? 'Petunjuk' : 'Aturan Mengerjakan' }}</h2>
+                        <ol class="mt-3 space-y-2.5">
+                            <li v-for="(rule, index) in examRules" :key="index" class="flex items-start gap-3 text-sm leading-relaxed text-slate-700">
+                                <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-black text-indigo-700">
+                                    {{ index + 1 }}
+                                </span>
+                                <span>{{ rule }}</span>
+                            </li>
+                        </ol>
+                    </div>
+
+                    <div v-if="requiresExamToken" class="order-2 mt-6 rounded-2xl border border-amber-200 bg-amber-50/50 p-4 sm:p-5">
+                        <label for="exam-token" class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-800">
+                            <KeyRound class="h-4 w-4" />
+                            Token Ujian
+                        </label>
+                        <p class="mt-1 text-xs text-slate-600">Minta token kepada pengawas. Huruf besar atau kecil sama saja.</p>
+                        <input
+                            id="exam-token"
+                            ref="examTokenInput"
+                            :value="examToken"
+                            type="text"
+                            inputmode="text"
+                            autocomplete="off"
+                            autocapitalize="characters"
+                            autocorrect="off"
+                            spellcheck="false"
+                            :maxlength="EXAM_TOKEN_LENGTH"
+                            placeholder="••••••"
+                            :aria-invalid="Boolean(examTokenError)"
+                            :aria-describedby="examTokenError ? 'exam-token-error' : undefined"
+                            :class="[
+                                'mt-3 w-full rounded-2xl border-2 bg-white px-4 py-3 text-center font-mono text-3xl font-black uppercase tracking-[0.5em] text-slate-900 outline-none transition placeholder:text-slate-300 focus:ring-4 sm:max-w-xs',
+                                examTokenError ? 'border-red-400 focus:ring-red-100' : 'border-amber-300 focus:border-amber-500 focus:ring-amber-100',
+                            ]"
+                            @input="updateExamToken"
+                            @keydown.enter.prevent="startExam"
+                        />
+                        <p v-if="examTokenError" id="exam-token-error" class="mt-2 flex items-start gap-1.5 text-sm font-semibold text-red-700" role="alert">
+                            <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
+                            {{ examTokenError }}
+                        </p>
                     </div>
                 </div>
+            </div>
 
-                <div class="mt-6">
-                    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Aturan Mengerjakan</h2>
-                    <ol class="mt-3 space-y-2.5">
-                        <li v-for="(rule, index) in examRules" :key="index" class="flex items-start gap-3 text-sm leading-relaxed text-slate-700">
-                            <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-[11px] font-black text-indigo-700">
-                                {{ index + 1 }}
-                            </span>
-                            <span>{{ rule }}</span>
-                        </li>
-                    </ol>
-                </div>
-
-                <div v-if="identityEditable" class="mt-6 rounded-2xl border border-indigo-100 bg-indigo-50/40 p-4 sm:p-5">
-                    <h2 class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-700">
-                        <UserRound class="h-4 w-4" />
-                        Identitas Peserta
-                    </h2>
-                    <p class="mt-1 text-xs text-slate-500">Isi dengan benar. Data ini tidak dapat diubah setelah ujian dimulai.</p>
-                    <RespondentIdentityFields
-                        v-model:name="identity.name"
-                        v-model:kelas="identity.kelas"
-                        v-model:email="email"
-                        :fields="identityFields"
-                        :classes="quizForm.respondentClasses ?? []"
-                        :errors="identityErrors"
-                        id-prefix="start-identity"
-                        class="mt-4"
-                    />
-                </div>
-
-                <div v-if="requiresExamToken" class="mt-6 rounded-2xl border border-amber-200 bg-amber-50/50 p-4 sm:p-5">
-                    <label for="exam-token" class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-800">
-                        <KeyRound class="h-4 w-4" />
-                        Token Ujian
-                    </label>
-                    <p class="mt-1 text-xs text-slate-600">Minta token kepada pengawas. Huruf besar atau kecil sama saja.</p>
-                    <input
-                        id="exam-token"
-                        ref="examTokenInput"
-                        :value="examToken"
-                        type="text"
-                        inputmode="text"
-                        autocomplete="off"
-                        autocapitalize="characters"
-                        autocorrect="off"
-                        spellcheck="false"
-                        :maxlength="EXAM_TOKEN_LENGTH"
-                        placeholder="••••••"
-                        :aria-invalid="Boolean(examTokenError)"
-                        :aria-describedby="examTokenError ? 'exam-token-error' : undefined"
-                        :class="[
-                            'mt-3 w-full rounded-2xl border-2 bg-white px-4 py-3 text-center font-mono text-3xl font-black uppercase tracking-[0.5em] text-slate-900 outline-none transition placeholder:text-slate-300 focus:ring-4 sm:max-w-xs',
-                            examTokenError ? 'border-red-400 focus:ring-red-100' : 'border-amber-300 focus:border-amber-500 focus:ring-amber-100',
-                        ]"
-                        @input="updateExamToken"
-                        @keydown.enter.prevent="startExam"
-                    />
-                    <p v-if="examTokenError" id="exam-token-error" class="mt-2 flex items-start gap-1.5 text-sm font-semibold text-red-700" role="alert">
-                        <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
-                        {{ examTokenError }}
-                    </p>
-                </div>
-
-                <div v-if="startExamError" class="mt-5 flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm font-semibold text-red-700">
+            <div class="shrink-0 border-t border-slate-100 px-6 py-4 sm:px-8" data-testid="exam-start-actions">
+                <div v-if="startExamError" class="mb-3 flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 p-3.5 text-sm font-semibold text-red-700">
                     <AlertCircle class="mt-0.5 h-4 w-4 shrink-0" />
                     <span>{{ startExamError }}</span>
                 </div>
 
-                <div class="mt-6 flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-end">
+                <div class="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
                     <Link
                         v-if="$page.props.auth?.user"
                         :href="route('dashboard')"
@@ -3235,7 +3814,7 @@ const submitAnotherResponse = () => {
                     >
                         <RefreshCw v-if="isStartingExam" class="h-4 w-4 animate-spin" />
                         <Play v-else class="h-4 w-4 fill-current" />
-                        <span>{{ isStartingExam ? 'Memulai ujian...' : 'Kerjakan Sekarang' }}</span>
+                        <span>{{ isStartingExam ? (isInterview ? 'Memulai wawancara...' : 'Memulai ujian...') : startButtonLabel }}</span>
                     </button>
                 </div>
             </div>
@@ -3284,6 +3863,28 @@ const submitAnotherResponse = () => {
                 </div>
             </div>
 
+            <!-- Mode pewawancara: a choice made without its score (or out of range) -->
+            <div
+                v-if="questionsMissingScores.length > 0"
+                class="mt-4 rounded-2xl border border-amber-200 bg-amber-50/80 p-4 text-xs text-amber-900"
+                data-testid="missing-scores"
+            >
+                <div class="flex items-start gap-2.5 text-sm font-bold text-amber-800">
+                    <AlertCircle class="h-5 w-5 shrink-0 text-amber-600" />
+                    <span>Ada {{ questionsMissingScores.length }} soal yang skornya belum diisi atau di luar rentang.</span>
+                </div>
+                <p class="mt-1.5 pl-7 leading-relaxed text-amber-800">Setiap pilihan yang dipilih perlu skor 0 sampai skor maksimalnya.</p>
+                <div class="mt-3 pl-7">
+                    <button
+                        type="button"
+                        class="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-amber-700"
+                        @click="goToFirstMissingScore"
+                    >
+                        Isi skornya
+                    </button>
+                </div>
+            </div>
+
             <!-- Warning if Unanswered Required Questions Exist -->
             <div
                 v-if="unansweredRequiredQuestions.length > 0"
@@ -3322,9 +3923,9 @@ const submitAnotherResponse = () => {
                 </p>
             </div>
 
-            <!-- Complete check message if all answered -->
+            <!-- Complete check message if all answered (and every typed score is filled) -->
             <div
-                v-else
+                v-else-if="questionsMissingScores.length === 0"
                 class="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 text-xs text-emerald-800"
             >
                 <div class="flex items-center gap-2 font-bold text-emerald-700 text-sm">
@@ -3369,7 +3970,7 @@ const submitAnotherResponse = () => {
                 </button>
                 <button
                     type="button"
-                    :disabled="isSubmitting || unansweredRequiredQuestions.length > 0"
+                    :disabled="isSubmitting || unansweredRequiredQuestions.length > 0 || questionsMissingScores.length > 0"
                     :class="[
                         'af-button w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl px-6 py-3 text-xs font-bold text-white shadow-md transition-all duration-300',
                         themeClass,
@@ -3404,7 +4005,7 @@ const submitAnotherResponse = () => {
 
             <div v-if="hasCountdownTimer && timeRemaining > 0" class="mt-5 flex items-center justify-center gap-2 text-sm text-slate-300">
                 <Clock class="h-4 w-4 text-indigo-400" />
-                <span>Sisa waktu <span class="font-mono font-bold text-white">{{ formattedTime }}</span></span>
+                <span>Sisa waktu <span class="font-bold tabular-nums text-white">{{ formattedTime }}</span></span>
             </div>
 
             <div class="mt-6 space-y-4 border-t border-slate-800/80 pt-6">

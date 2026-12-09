@@ -7,7 +7,7 @@ import { createApp, h } from 'vue';
 import { ZiggyVue } from '../../vendor/tightenco/ziggy';
 import BrandFooter from './components/BrandFooter.vue';
 import ConnectionLostNotice from './components/ConnectionLostNotice.vue';
-import { initializeTheme } from './composables/useAppearance';
+import { initializeTheme, releaseServerLightOnlyHold, syncThemeFromPage } from './composables/useAppearance';
 import { BRAND_NAME } from './lib/brand';
 import { setupDeviceHints } from './lib/deviceHints';
 import { setupRequestTimeouts } from './lib/requestTimeouts';
@@ -72,10 +72,31 @@ const resolvePage = (name: string): Promise<DefineComponent> =>
         return new Promise<DefineComponent>(() => {});
     });
 
+/**
+ * Safari may open a page again without its history entry: back or forward, or a tab iOS closed in
+ * the background and loads again when the student comes back. Inertia then reads the scroll
+ * positions of the missing entry and the page stays blank (FF-302, "window.history.state.
+ * scrollRegions"). The page the server just sent becomes the entry, as Inertia itself stores it,
+ * right before Inertia starts: Safari may still empty it while the page's code is being loaded.
+ */
+const restoreMissingHistoryEntry = (page: unknown): void => {
+    if (window.history.state !== null || !page) {
+        return;
+    }
+
+    try {
+        window.history.replaceState({ page }, '', window.location.href);
+    } catch {
+        // The page guard reloads the page once if Inertia still finds no entry.
+    }
+};
+
 createInertiaApp({
     title: (title) => (title ? `${title} - ${appName}` : appName),
     resolve: resolvePage,
     setup({ el, App, props, plugin }) {
+        restoreMissingHistoryEntry(props.initialPage);
+
         const app = createApp({ render: () => [h(App, props), h(BrandFooter), h(ConnectionLostNotice)] })
             .use(plugin)
             .use(ZiggyVue);
@@ -90,7 +111,9 @@ createInertiaApp({
             });
         };
 
+        syncThemeFromPage(props.initialPage as Parameters<typeof syncThemeFromPage>[0]);
         app.mount(el);
+        releaseServerLightOnlyHold();
         isAppMounted = true;
         window.FalconPageGuard?.booted();
     },
@@ -99,7 +122,7 @@ createInertiaApp({
     },
 });
 
-// This will set light / dark mode on page load...
+// The chosen look (light, dark, warm) and its changes: see composables/useAppearance.ts.
 initializeTheme();
 
 // The device each request comes from, for the activity report (see lib/deviceHints.ts).

@@ -8,10 +8,14 @@ use App\Http\Controllers\CohortController;
 use App\Http\Controllers\ConnectionCheckController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeveloperSupportController;
+use App\Http\Controllers\DocxExportController;
+use App\Http\Controllers\ExamPreviewController;
 use App\Http\Controllers\ExamProgressController;
 use App\Http\Controllers\ExamTokenController;
+use App\Http\Controllers\ExtendExamTimeController;
 use App\Http\Controllers\FollowUpExamController;
 use App\Http\Controllers\GradingController;
+use App\Http\Controllers\OnlineAddressController;
 use App\Http\Controllers\PageFailureController;
 use App\Http\Controllers\QuestionBankController;
 use App\Http\Controllers\QuestionImportController;
@@ -86,6 +90,9 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
 
     // Forms, Folders & Question Management (Teacher & Admin Only)
     Route::middleware('can:teacher-or-admin')->group(function (): void {
+        // Alamat online: the address of the server on the internet, asked again by the top bar every half minute
+        Route::get('alamat-online', OnlineAddressController::class)->middleware('throttle:60,1')->name('online-address');
+
         Route::post('folders', [QuizFolderController::class, 'store'])->name('folders.store');
         Route::patch('folders/{quizFolder}', [QuizFolderController::class, 'update'])->name('folders.update');
         Route::delete('folders/{quizFolder}', [QuizFolderController::class, 'destroy'])->name('folders.destroy');
@@ -93,11 +100,13 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
         Route::get('forms/{quizForm:slug}/edit', [QuizFormController::class, 'edit'])->name('forms.edit');
         Route::post('forms/{quizForm}/duplicate', [QuizFormController::class, 'duplicate'])->name('forms.duplicate');
         Route::patch('forms/{quizForm}/folder', [QuizFormController::class, 'moveToFolder'])->name('forms.folder');
+        Route::patch('forms/{quizForm}/title', [QuizFormController::class, 'rename'])->name('forms.rename');
         Route::patch('forms/{quizForm}', [QuizFormController::class, 'update'])->name('forms.update');
         Route::delete('forms/{quizForm}', [QuizFormController::class, 'destroy'])->name('forms.destroy');
         Route::patch('forms/{quizForm}/restore', [QuizFormController::class, 'restore'])->withTrashed()->name('forms.restore');
         Route::delete('forms/{quizForm}/force-delete', [QuizFormController::class, 'forceDelete'])->withTrashed()->name('forms.force-delete');
         Route::post('forms/media/upload', [QuizFormController::class, 'uploadMedia'])->middleware('throttle:30,1')->name('forms.media.upload');
+        Route::post('forms/media/audio', [QuizFormController::class, 'uploadAudio'])->middleware('throttle:30,1')->name('forms.media.audio');
         Route::post('forms/{quizForm}/collaborators', [QuizFormCollaboratorController::class, 'store'])->name('forms.collaborators.store');
         Route::delete('forms/{quizForm}/collaborators/{user}', [QuizFormCollaboratorController::class, 'destroy'])->name('forms.collaborators.destroy');
         Route::get('forms/{quizForm}/responses/export', [QuizResponseExportController::class, 'export'])->name('forms.responses.export');
@@ -113,6 +122,7 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
         Route::get('questions/import/template', [QuestionImportController::class, 'template'])->name('questions.import.template');
         Route::post('questions/import', [QuestionImportController::class, 'import'])->name('questions.import');
         Route::post('questions/import-examview', [QuestionImportController::class, 'importExamView'])->name('questions.import.examview');
+        Route::post('questions/import-moodle', [QuestionImportController::class, 'importMoodle'])->name('questions.import.moodle');
         Route::get('bank-soal', [QuestionBankController::class, 'page'])->name('question-bank.page');
         Route::get('add-ons', [AddonController::class, 'index'])->name('addons.index');
         Route::post('add-ons/{addon}', [AddonController::class, 'install'])->name('addons.install');
@@ -129,6 +139,10 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
         Route::get('reports', [ActivityReportController::class, 'index'])->name('reports.index');
         Route::get('reports/export', [ActivityReportController::class, 'export'])->name('reports.export');
 
+        // Ekspor Soal ke Word add-on: an exam, or questions chosen in the bank, in the import template's format
+        Route::get('forms/{quizForm}/ekspor-docx', [DocxExportController::class, 'form'])->name('forms.docx-export');
+        Route::post('bank-soal/ekspor-docx', [DocxExportController::class, 'bank'])->name('question-bank.docx-export');
+
         // Rekap Kuis add-on: every quiz of the teacher in one table, by class
         Route::get('rekap-kuis', [QuizRecapController::class, 'index'])->name('quiz-recap.index');
         Route::get('rekap-kuis/unduh', [QuizRecapController::class, 'export'])->name('quiz-recap.export');
@@ -138,6 +152,9 @@ Route::middleware(['auth', 'verified'])->group(function (): void {
         Route::post('unlock-requests/{unlockRequest}/approve', [UnlockRequestController::class, 'approve'])->name('forms.unlock-requests.approve');
         Route::post('forms/{quizForm}/sessions/unlock-all', [UnlockRequestController::class, 'unlockAll'])->name('forms.sessions.unlock-all');
         Route::post('forms/{quizForm}/sessions/{quizSession}/unlock', [UnlockRequestController::class, 'unlockSession'])->name('forms.sessions.unlock');
+
+        // Tambah waktu: extra minutes for every student still working on the exam (e.g. after an outage)
+        Route::post('forms/{quizForm}/sessions/extend-time', ExtendExamTimeController::class)->name('forms.sessions.extend-time');
 
         // Cohort Management Routes
         Route::get('cohorts', [CohortController::class, 'index'])->name('cohorts.index');
@@ -188,6 +205,12 @@ Route::post('forms/{quizForm:slug}/start', [QuizResponseController::class, 'star
 Route::post('forms/{quizForm:slug}/draft', [QuizResponseController::class, 'saveDraft'])->middleware('throttle:quiz-activity')->name('forms.responses.draft');
 Route::post('forms/{quizForm:slug}/answer-files', [AnswerFileController::class, 'store'])->middleware('throttle:quiz-activity')->name('forms.answer-files.store');
 Route::get('forms/{quizForm:slug}/hasil', [QuizResultController::class, 'show'])->name('forms.results');
+
+// Pratinjau: the people who edit the exam close their preview of it and see how long it took.
+Route::middleware('auth')->group(function () {
+    Route::post('forms/{quizForm:slug}/pratinjau/tutup', [ExamPreviewController::class, 'close'])->middleware('throttle:quiz-activity')->name('forms.preview.close');
+    Route::get('forms/{quizForm:slug}/pratinjau/{quizSession}', [ExamPreviewController::class, 'show'])->name('forms.preview.show');
+});
 Route::post('forms/{quizForm:slug}/lock', [QuizResponseController::class, 'lockSession'])->middleware('throttle:quiz-activity')->name('forms.responses.lock');
 Route::get('forms/{quizForm:slug}/status', [QuizResponseController::class, 'examStatus'])->middleware('throttle:quiz-activity')->name('forms.responses.status');
 Route::post('forms/{quizForm:slug}/unlock-requests', [UnlockRequestController::class, 'store'])->middleware('throttle:quiz-unlock')->name('forms.public.unlock-requests.store');

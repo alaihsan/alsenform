@@ -12,6 +12,11 @@ return [
     | older than "fresh_hours") and every day while it runs. The newest
     | "keep" copies are kept; lan:check warns after "max_age_hours".
     |
+    | "php artisan files:backup" (run with it) copies the new files of the
+    | exams, uploaded media and students' uploads and recordings, to the
+    | "berkas" folder here. Point BACKUP_PATH to another disk to survive
+    | the loss of this one.
+    |
     */
 
     'backup' => [
@@ -22,6 +27,8 @@ return [
         // Herd and Postgres.app put these outside the PATH: set the full path when needed.
         'pg_dump' => env('BACKUP_PG_DUMP', 'pg_dump'),
         'mysqldump' => env('BACKUP_MYSQLDUMP', 'mysqldump'),
+        // The database connection copied: the default one unless set.
+        'connection' => env('BACKUP_CONNECTION'),
     ],
 
     /*

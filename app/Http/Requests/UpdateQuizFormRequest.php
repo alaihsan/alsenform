@@ -3,8 +3,10 @@
 namespace App\Http\Requests;
 
 use App\Models\QuizForm;
+use App\Rules\MaxVisibleCharacters;
 use App\Support\Addon;
 use App\Support\FormDesign;
+use App\Support\QuizScoring;
 use App\Support\RespondentIdentity;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -12,6 +14,9 @@ use Illuminate\Validation\Rule;
 
 class UpdateQuizFormRequest extends FormRequest
 {
+    /** The longest a spoken answer may be: ten minutes. */
+    public const MAX_VOICE_SECONDS = 600;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -35,7 +40,8 @@ class UpdateQuizFormRequest extends FormRequest
 
         return [
             'title' => ['required', 'string', 'max:255'],
-            'description' => ['nullable', 'string', 'max:1000'],
+            // Its formatting tags not counted; the whole stored text still fits the column.
+            'description' => ['nullable', 'string', 'max:20000', new MaxVisibleCharacters(QuizForm::DESCRIPTION_MAX_CHARACTERS)],
             'slug' => [
                 'required',
                 'string',
@@ -55,6 +61,14 @@ class UpdateQuizFormRequest extends FormRequest
             'questions.*.answer' => ['nullable'],
             'questions.*.required' => ['nullable', 'boolean'],
             'questions.*.media' => ['nullable', 'array'],
+            // The sound of each choice, in the order of the choices: {url, duration} or null.
+            'questions.*.optionAudio' => ['nullable', 'array'],
+            'questions.*.optionAudio.*' => ['nullable', 'array:url,duration,size'],
+            'questions.*.optionAudio.*.url' => ['nullable', 'string', 'max:2048'],
+            'questions.*.optionAudio.*.duration' => ['nullable', 'numeric', 'min:0'],
+            'questions.*.optionAudio.*.size' => ['nullable', 'integer', 'min:0'],
+            // Jawaban Suara: the longest a spoken answer may be, in seconds.
+            'questions.*.maxDuration' => ['nullable', 'integer', 'min:5', 'max:'.UpdateQuizFormRequest::MAX_VOICE_SECONDS],
             'questions.*.points' => ['nullable', 'integer', 'min:0'],
             // Pembahasan: shown to students with their results, when the teacher shows them in full.
             'questions.*.explanation' => ['nullable', 'string', 'max:5000'],
@@ -64,12 +78,24 @@ class UpdateQuizFormRequest extends FormRequest
             'questions.*.branching' => ['nullable', 'boolean'],
             'questions.*.optionGoTo' => ['nullable', 'array'],
             'questions.*.optionGoTo.*' => ['nullable'],
+            // Angket berskor: the score of each option, or of each column of a grid (see QuizScoring).
+            'questions.*.optionScores' => ['nullable', 'array'],
+            'questions.*.optionScores.*' => ['nullable', 'integer', 'min:0', 'max:'.QuizScoring::MAX_OPTION_SCORE],
+            'questions.*.columnScores' => ['nullable', 'array'],
+            'questions.*.columnScores.*' => ['nullable', 'integer', 'min:0', 'max:'.QuizScoring::MAX_OPTION_SCORE],
+            // Mode pewawancara: the interviewer types the score of each choice made, up to its score.
+            'questions.*.scoreEntry' => ['nullable', 'boolean'],
             'settings' => ['required', 'array'],
             'settings.collectEmail' => ['boolean'],
             'settings.showProgress' => ['boolean'],
             'settings.shuffleQuestions' => ['boolean'],
             'settings.shuffleOptions' => ['nullable', 'boolean'],
             'settings.isQuiz' => ['nullable', 'boolean'],
+            'settings.optionScoring' => ['nullable', 'boolean'],
+            // Mode pewawancara: the questionnaire is filled for one candidate after another.
+            'settings.interviewMode' => ['nullable', 'boolean'],
+            // Off: a form open to everyone is not on the students' Beranda, only opened by its link.
+            'settings.listedForStudents' => ['nullable', 'boolean'],
             'settings.emailCollectionMode' => ['nullable', 'string', Rule::in(['none', 'verified', 'responder'])],
             'settings.sendResponseCopy' => ['nullable', 'string', Rule::in(['off', 'request', 'always'])],
             'settings.allowResponseEditing' => ['nullable', 'boolean'],
@@ -131,6 +157,7 @@ class UpdateQuizFormRequest extends FormRequest
         return [
             'slug.unique' => 'Tautan sudah digunakan',
             'slug.alpha_dash' => 'Tautan hanya boleh berisi huruf, angka, tanda hubung, dan garis bawah.',
+            'description.max' => 'Deskripsi terlalu panjang.',
         ];
     }
 }

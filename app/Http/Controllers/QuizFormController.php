@@ -5,10 +5,13 @@ namespace App\Http\Controllers;
 use App\Actions\DuplicateQuizForm;
 use App\Actions\SubmitExpiredAttempts;
 use App\Http\Requests\MoveQuizFormToFolderRequest;
+use App\Http\Requests\RenameQuizFormRequest;
 use App\Http\Requests\UpdateQuizFormRequest;
+use App\Http\Requests\UploadQuizFormAudioRequest;
 use App\Http\Requests\UploadQuizFormMediaRequest;
 use App\Models\QuizFolder;
 use App\Models\QuizForm;
+use App\Services\AudioCompressor;
 use App\Services\ImageOptimizationService;
 use App\Services\QuestionBank;
 use App\Support\FormDesign;
@@ -19,6 +22,7 @@ use App\Support\SectionFlow;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
@@ -26,6 +30,9 @@ use Inertia\Response;
 
 class QuizFormController extends Controller
 {
+    /** Choices that can carry a sound of their own (a drop-down list cannot play one). */
+    protected const AUDIO_CHOICE_TYPES = ['Multiple choice', 'Checkboxes'];
+
     public function create(Request $request, ?string $template = null): RedirectResponse
     {
         Gate::authorize('create', QuizForm::class);
@@ -84,7 +91,8 @@ class QuizFormController extends Controller
             }
 
             $wasLockingOnBlur = $current->locksOnBlur();
-            $flow = SectionFlow::normalize($mediaUrl->normalizeQuestions($validated['questions']), $this->settingsToStore($validated['settings']));
+            $questions = $this->optionAudioToStore($this->choiceScoresToStore($validated['questions'], $validated['settings']));
+            $flow = SectionFlow::normalize($mediaUrl->normalizeQuestions($questions), $this->settingsToStore($validated['settings']));
 
             $current->update([
                 'title' => $validated['title'],
@@ -138,6 +146,69 @@ class QuizFormController extends Controller
         return $settings;
     }
 
+    /**
+     * The score of each choice is kept only while the quiz is a scored questionnaire (Angket
+     * berskor): switched back to answer keys, its questions are scored by their keys again.
+     *
+     * @param  array<int, mixed>  $questions
+     * @param  array<string, mixed>  $settings
+     * @return array<int, mixed>
+     */
+    protected function choiceScoresToStore(array $questions, array $settings): array
+    {
+        if (($settings['isQuiz'] ?? true) !== false && ! empty($settings['optionScoring'])) {
+            return $questions;
+        }
+
+        return array_map(
+            fn (mixed $question): mixed => is_array($question) ? Arr::except($question, ['optionScores', 'columnScores', 'scoreEntry']) : $question,
+            $questions,
+        );
+    }
+
+    /**
+     * The sound of each choice as a list beside the choices, in their order: {url, duration, size}
+     * or null. Validation rebuilds the list key by key, so it is put back in order here; questions
+     * whose choices cannot play a sound (or that have none) keep no list.
+     *
+     * @param  array<int, mixed>  $questions
+     * @return array<int, mixed>
+     */
+    protected function optionAudioToStore(array $questions): array
+    {
+        return array_map(function (mixed $question): mixed {
+            if (! is_array($question) || ! array_key_exists('optionAudio', $question)) {
+                return $question;
+            }
+
+            $sounds = is_array($question['optionAudio']) ? $question['optionAudio'] : [];
+            $choices = in_array($question['type'] ?? '', self::AUDIO_CHOICE_TYPES, true) && is_array($question['options'] ?? null)
+                ? array_values($question['options'])
+                : [];
+
+            $clips = array_map(function (int $index) use ($sounds): ?array {
+                $clip = $sounds[$index] ?? null;
+                if (! is_array($clip) || ! is_string($clip['url'] ?? null) || trim($clip['url']) === '') {
+                    return null;
+                }
+
+                return array_filter([
+                    'url' => $clip['url'],
+                    'duration' => is_numeric($clip['duration'] ?? null) ? round((float) $clip['duration'], 2) : null,
+                    'size' => is_numeric($clip['size'] ?? null) ? (int) $clip['size'] : null,
+                ], fn (mixed $value): bool => $value !== null);
+            }, array_keys($choices));
+
+            if (array_filter($clips) === []) {
+                unset($question['optionAudio']);
+            } else {
+                $question['optionAudio'] = $clips;
+            }
+
+            return $question;
+        }, $questions);
+    }
+
     public function duplicate(QuizForm $quizForm, DuplicateQuizForm $duplicateQuizForm): RedirectResponse
     {
         Gate::authorize('update', $quizForm);
@@ -169,6 +240,16 @@ class QuizFormController extends Controller
         ]);
 
         return to_route('dashboard');
+    }
+
+    /**
+     * Ganti nama on Beranda: the title only. The link (slug) stays, so links already shared keep working.
+     */
+    public function rename(RenameQuizFormRequest $request, QuizForm $quizForm): RedirectResponse
+    {
+        $quizForm->update(['title' => $request->validated('title')]);
+
+        return back();
     }
 
     public function destroy(QuizForm $quizForm): RedirectResponse
@@ -204,6 +285,28 @@ class QuizFormController extends Controller
 
         return response()->json([
             'url' => $mediaUrl->forPublicPath($path),
+        ]);
+    }
+
+    /**
+     * Sound for a question or a choice, recorded in the editor or chosen as a file: compressed to
+     * a light MP3 (AudioCompressor), with its length so the exam page shows it without loading it.
+     */
+    public function uploadAudio(UploadQuizFormAudioRequest $request, AudioCompressor $compressor, MediaUrl $mediaUrl): JsonResponse
+    {
+        $probe = $compressor->probe((string) $request->file('file')->getRealPath());
+        if ($probe !== null && ! $probe['hasAudio']) {
+            return response()->json(['message' => 'Berkas ini tidak berisi suara.', 'errors' => ['file' => ['Berkas ini tidak berisi suara.']]], 422);
+        }
+
+        $stored = $compressor->store($request->file('file'), 'media/audio', 'public', AudioCompressor::LISTENING_KBPS);
+
+        return response()->json([
+            'url' => $mediaUrl->forPublicPath($stored['path']),
+            'duration' => $stored['duration'],
+            'size' => $stored['size'],
+            'originalSize' => $stored['originalSize'],
+            'compressed' => $stored['compressed'],
         ]);
     }
 

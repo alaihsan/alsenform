@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import AnswerHistoryModal from '@/components/form-editor/AnswerHistoryModal.vue';
+import { isPageSize, PAGE_SIZES, pageCount, pageNumbers, type PageSize } from '@/lib/pagination';
 import type { QuizFormPayload } from '@/types/quiz';
-import { ArrowDown, ArrowUp, ChevronsUpDown, Download, History, ListFilter, ShieldAlert, X } from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, History, ListFilter, ShieldAlert, X } from 'lucide-vue-next';
+import { computed, nextTick, ref, watch } from 'vue';
 
 type GradebookRow = NonNullable<NonNullable<QuizFormPayload['responses']>['gradebook']>[number];
 type SortKey = 'nis' | 'firstName' | 'lastName' | 'kelas' | 'score' | 'percentage' | 'status' | 'submittedAt';
@@ -11,7 +12,10 @@ type SortDirection = 'asc' | 'desc';
 const props = defineProps<{
     rows: GradebookRow[];
     maxScore: number;
-    exportUrl: string;
+    /** Angket berskor: a total score, with no pass or fail. */
+    scoredQuestionnaire?: boolean;
+    /** Mode pewawancara: candidates, with their registration number and school. */
+    interview?: boolean;
 }>();
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -109,6 +113,71 @@ const visibleRows = computed(() => {
         .sort((a, b) => direction * compareRows(a, b) || collator.compare(a.name, b.name) || a.id - b.id);
 });
 
+/*
+ * Pages of 10 rows by default; 50, 100 or every row on one page. The choice is remembered on this
+ * device. A new search, letter, order or page size starts again at the first page.
+ */
+const PAGE_SIZE_KEY = 'alsen_gradebook_page_size';
+const storedPageSize = (): PageSize => {
+    try {
+        const saved = Number(localStorage.getItem(PAGE_SIZE_KEY));
+        return isPageSize(saved) && localStorage.getItem(PAGE_SIZE_KEY) !== null ? saved : PAGE_SIZES[0];
+    } catch {
+        return PAGE_SIZES[0];
+    }
+};
+const pageSize = ref<PageSize>(storedPageSize());
+const page = ref(1);
+const tableTop = ref<HTMLElement | null>(null);
+
+const lastPage = computed(() => pageCount(visibleRows.value.length, pageSize.value));
+const pageStart = computed(() => (pageSize.value === 0 ? 0 : (page.value - 1) * pageSize.value));
+const pagedRows = computed(() =>
+    pageSize.value === 0 ? visibleRows.value : visibleRows.value.slice(pageStart.value, pageStart.value + pageSize.value),
+);
+const pageButtons = computed(() => pageNumbers(page.value, lastPage.value));
+/** The pager shows once there are more rows than the smallest page. */
+const hasPager = computed(() => visibleRows.value.length > PAGE_SIZES[0]);
+
+const rangeLabel = computed(() => {
+    const total = visibleRows.value.length;
+    const from = total === 0 ? 0 : pageStart.value + 1;
+    const to = pageStart.value + pagedRows.value.length;
+    if (from <= 1 && to === total) {
+        return `Menampilkan ${total} dari ${props.rows.length} jawaban`;
+    }
+    return total === props.rows.length
+        ? `Menampilkan ${from}–${to} dari ${total} jawaban`
+        : `Menampilkan ${from}–${to} dari ${total} hasil saringan (${props.rows.length} jawaban)`;
+});
+
+watch([search, firstInitial, lastInitial, sortKey, sortDirection, pageSize], () => {
+    page.value = 1;
+});
+// Fewer rows than before: stay on a page that exists.
+watch(lastPage, (last) => {
+    if (page.value > last) {
+        page.value = last;
+    }
+});
+watch(pageSize, (size) => {
+    try {
+        localStorage.setItem(PAGE_SIZE_KEY, String(size));
+    } catch {
+        // Storage blocked: the choice lasts until the page is left.
+    }
+});
+
+/** Another page; from the pager at the bottom, back up to the first row of the table. */
+const goToPage = (target: number) => {
+    page.value = Math.min(Math.max(1, target), lastPage.value);
+    void nextTick(() => {
+        if (tableTop.value && tableTop.value.getBoundingClientRect().top < 0) {
+            tableTop.value.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    });
+};
+
 /** First click sorts ascending (A–Z, lowest first), the next one descending. */
 const sortBy = (key: SortKey) => {
     if (sortKey.value === key) {
@@ -157,23 +226,36 @@ const resetFilters = () => {
 };
 
 const gradeTone = (percentage: number) =>
-    percentage >= 75 ? 'bg-emerald-100 text-emerald-800' : percentage >= 60 ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800';
+    props.scoredQuestionnaire
+        ? 'bg-indigo-50 text-indigo-800'
+        : percentage >= 75
+          ? 'bg-emerald-100 text-emerald-800'
+          : percentage >= 60
+            ? 'bg-amber-100 text-amber-800'
+            : 'bg-rose-100 text-rose-800';
 
-const COLUMNS: { key: SortKey; label: string; align?: 'center'; title?: string }[] = [
-    { key: 'nis', label: 'NIS' },
-    { key: 'kelas', label: 'Kelas / Kelompok' },
-    { key: 'score', label: 'Poin Benar', align: 'center' },
-    { key: 'percentage', label: 'Nilai (0-100)', align: 'center', title: 'Poin benar ÷ total poin soal berkunci × 100' },
+/** Scores and grades as read in Indonesian: 16,5 and 53,23. */
+const formatNumber = (value: number): string => value.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+
+const COLUMNS = computed<{ key: SortKey; label: string; align?: 'center'; title?: string }[]>(() => [
+    { key: 'nis', label: props.interview ? 'No. Pendaftaran' : 'NIS' },
+    { key: 'kelas', label: props.interview ? 'Asal Sekolah' : 'Kelas / Kelompok' },
+    props.scoredQuestionnaire
+        ? { key: 'score', label: 'Total Skor', align: 'center', title: 'Jumlah skor jawaban yang dipilih ÷ skor tertinggi yang bisa didapat' }
+        : { key: 'score', label: 'Poin Benar', align: 'center' },
+    props.scoredQuestionnaire
+        ? { key: 'percentage', label: 'Persentase', align: 'center', title: 'Total skor ÷ skor tertinggi × 100' }
+        : { key: 'percentage', label: 'Nilai (0-100)', align: 'center', title: 'Poin benar ÷ total poin soal berkunci × 100' },
     { key: 'status', label: 'Status' },
     { key: 'submittedAt', label: 'Waktu Selesai' },
-];
-const column = (key: SortKey) => COLUMNS.find((entry) => entry.key === key)!;
+]);
+const column = (key: SortKey) => COLUMNS.value.find((entry) => entry.key === key)!;
 // Sortable columns after the name column.
 const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status', 'submittedAt'];
 </script>
 
 <template>
-    <div class="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+    <div ref="tableTop" class="mt-6 scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white" data-testid="gradebook">
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/70 px-5 py-3.5">
             <div>
                 <h3 class="text-base font-bold text-slate-900">Rekapitulasi Nilai Siswa</h3>
@@ -183,7 +265,7 @@ const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status',
                 <input
                     v-model="search"
                     type="text"
-                    placeholder="Cari siswa / NIS / kelas..."
+                    :placeholder="interview ? 'Cari calon / no. pendaftaran / sekolah...' : 'Cari siswa / NIS / kelas...'"
                     aria-label="Cari siswa"
                     class="w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:border-indigo-500 focus:outline-none sm:w-auto sm:py-1.5"
                 />
@@ -207,14 +289,6 @@ const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status',
                         >{{ activeInitialsCount }}</span
                     >
                 </button>
-                <a
-                    v-if="rows.length"
-                    :href="exportUrl"
-                    class="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700 sm:inline-flex"
-                >
-                    <Download class="h-3.5 w-3.5" />
-                    Unduh Excel
-                </a>
             </div>
         </div>
 
@@ -262,7 +336,7 @@ const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status',
             v-if="isFiltered || rows.length"
             class="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-2 text-[11px] font-semibold text-slate-500"
         >
-            <span>Menampilkan {{ visibleRows.length }} dari {{ rows.length }} jawaban</span>
+            <span data-testid="gradebook-range">{{ rangeLabel }}</span>
             <button
                 v-if="firstInitial"
                 type="button"
@@ -294,8 +368,8 @@ const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status',
 
         <!-- Phones: one card per student instead of a wide table -->
         <ul class="divide-y divide-slate-100 sm:hidden">
-            <li v-for="(row, index) in visibleRows" :key="`grade-card-${row.id}`" class="flex items-center gap-3 px-4 py-3">
-                <span class="w-5 shrink-0 text-xs font-semibold text-slate-400">{{ index + 1 }}</span>
+            <li v-for="(row, index) in pagedRows" :key="`grade-card-${row.id}`" class="flex items-center gap-3 px-4 py-3">
+                <span class="w-6 shrink-0 text-xs font-semibold text-slate-400">{{ pageStart + index + 1 }}</span>
                 <div class="min-w-0 flex-1">
                     <p class="flex min-w-0 items-center gap-1.5">
                         <span class="truncate text-sm font-bold text-slate-900">{{ row.name }}</span>
@@ -319,10 +393,13 @@ const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status',
                 </div>
                 <div class="shrink-0 text-right">
                     <span :class="['inline-block rounded-full px-2.5 py-0.5 text-xs font-bold', gradeTone(row.percentage)]">{{
-                        row.percentage
+                        scoredQuestionnaire ? `${formatNumber(row.percentage)}%` : formatNumber(row.percentage)
                     }}</span>
                     <p v-if="row.ungraded" class="text-[10px] font-bold text-amber-700">sementara · {{ row.ungraded }} belum dinilai</p>
-                    <p class="mt-0.5 text-[11px] font-semibold text-indigo-600">{{ row.score }} / {{ row.maxScore ?? maxScore }} poin</p>
+                    <p class="mt-0.5 text-[11px] font-semibold text-indigo-600">
+                        {{ scoredQuestionnaire ? 'Skor' : '' }} {{ formatNumber(row.score) }} / {{ row.maxScore ?? maxScore }}
+                        {{ scoredQuestionnaire ? '' : 'poin' }}
+                    </p>
                     <p
                         :class="['text-[10px] font-extrabold uppercase', row.is_timeout ? 'text-rose-600' : 'text-emerald-600']"
                         :title="row.is_auto_submitted ? autoSubmittedHint : undefined"
@@ -357,7 +434,7 @@ const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status',
                         <th class="px-4 py-3">No</th>
                         <th class="px-4 py-3" :aria-sort="ariaSort('nis')">
                             <button type="button" class="inline-flex items-center gap-1 uppercase hover:text-indigo-700" @click="sortBy('nis')">
-                                NIS
+                                {{ column('nis').label }}
                                 <ArrowUp v-if="sortKey === 'nis' && sortDirection === 'asc'" class="h-3 w-3 text-indigo-600" />
                                 <ArrowDown v-else-if="sortKey === 'nis'" class="h-3 w-3 text-indigo-600" />
                                 <ChevronsUpDown v-else class="h-3 w-3 opacity-40" />
@@ -410,12 +487,15 @@ const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status',
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
-                    <tr v-for="(row, index) in visibleRows" :key="row.id" class="transition-colors hover:bg-slate-50/80">
-                        <td class="px-4 py-3 font-semibold text-slate-400">{{ index + 1 }}</td>
+                    <tr v-for="(row, index) in pagedRows" :key="row.id" class="transition-colors hover:bg-slate-50/80">
+                        <td class="px-4 py-3 font-semibold text-slate-400">{{ pageStart + index + 1 }}</td>
                         <td class="px-4 py-3 font-mono font-medium text-slate-700">{{ row.nis }}</td>
                         <td class="px-4 py-3 font-bold text-slate-900">
                             {{ row.name }}
                             <span v-if="row.isGuest" class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-500">Tamu</span>
+                            <span v-if="row.interviewer" class="mt-0.5 block text-[11px] font-medium text-slate-500"
+                                >diisi oleh {{ row.interviewer }}</span
+                            >
                             <span
                                 v-if="row.duplicateName"
                                 class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800"
@@ -432,10 +512,12 @@ const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status',
                         <td class="px-4 py-3">
                             <span class="rounded-lg bg-slate-100 px-2 py-0.5 font-medium text-slate-700">{{ row.kelas }}</span>
                         </td>
-                        <td class="px-4 py-3 text-center font-bold text-indigo-600">{{ row.score }} / {{ row.maxScore ?? maxScore }}</td>
+                        <td class="px-4 py-3 text-center font-bold text-indigo-600">
+                            {{ formatNumber(row.score) }} / {{ row.maxScore ?? maxScore }}
+                        </td>
                         <td class="px-4 py-3 text-center">
                             <span :class="['inline-block rounded-full px-2.5 py-0.5 font-bold', gradeTone(row.percentage)]">{{
-                                row.percentage
+                                scoredQuestionnaire ? `${formatNumber(row.percentage)}%` : formatNumber(row.percentage)
                             }}</span>
                             <span
                                 v-if="row.ungraded"
@@ -483,6 +565,64 @@ const COLUMNS_AFTER_NAME: SortKey[] = ['kelas', 'score', 'percentage', 'status',
                     </tr>
                 </tbody>
             </table>
+        </div>
+
+        <!-- Pages: 10 rows by default, or 50, 100, every row -->
+        <div
+            v-if="hasPager"
+            class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-4 py-3 text-xs text-slate-600 sm:px-5"
+            data-testid="gradebook-pager"
+        >
+            <label class="flex items-center gap-2 font-semibold">
+                Baris per halaman
+                <select
+                    v-model.number="pageSize"
+                    class="rounded-lg border border-slate-200 bg-white py-1 pl-2 pr-7 text-xs font-bold text-slate-700 focus:border-indigo-500 focus:outline-none"
+                    data-testid="gradebook-page-size"
+                >
+                    <option v-for="size in PAGE_SIZES" :key="size" :value="size">{{ size === 0 ? 'Semua' : size }}</option>
+                </select>
+            </label>
+
+            <nav v-if="lastPage > 1" class="flex items-center gap-1" aria-label="Halaman rekap nilai">
+                <button
+                    type="button"
+                    :disabled="page === 1"
+                    class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-default disabled:border-slate-100 disabled:bg-transparent disabled:text-slate-300"
+                    aria-label="Halaman sebelumnya"
+                    @click="goToPage(page - 1)"
+                >
+                    <ChevronLeft class="h-3.5 w-3.5" />
+                    <span class="hidden sm:inline">Sebelumnya</span>
+                </button>
+                <template v-for="(number, index) in pageButtons" :key="number ?? `gap-${index}`">
+                    <span v-if="number === null" class="hidden px-1 text-slate-400 sm:inline">…</span>
+                    <button
+                        v-else
+                        type="button"
+                        :class="[
+                            'hidden h-8 min-w-[2rem] rounded-lg px-2 font-bold tabular-nums transition sm:inline-block',
+                            number === page ? 'bg-indigo-600 text-white' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50',
+                        ]"
+                        :aria-current="number === page ? 'page' : undefined"
+                        :aria-label="`Halaman ${number}`"
+                        @click="goToPage(number)"
+                    >
+                        {{ number }}
+                    </button>
+                </template>
+                <span class="px-2 font-semibold tabular-nums sm:hidden">{{ page }} / {{ lastPage }}</span>
+                <button
+                    type="button"
+                    :disabled="page === lastPage"
+                    class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-default disabled:border-slate-100 disabled:bg-transparent disabled:text-slate-300"
+                    aria-label="Halaman berikutnya"
+                    @click="goToPage(page + 1)"
+                >
+                    <span class="hidden sm:inline">Berikutnya</span>
+                    <ChevronRight class="h-3.5 w-3.5" />
+                </button>
+            </nav>
         </div>
 
         <AnswerHistoryModal v-if="historyRow?.historyUrl" :url="historyRow.historyUrl" :name="historyRow.name" @close="historyRow = null" />

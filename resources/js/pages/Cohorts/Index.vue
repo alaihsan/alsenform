@@ -3,22 +3,14 @@ import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import { ref } from 'vue';
 import {
     Users,
-    UserPlus,
-    UploadCloud,
     Search,
-    Filter,
     Pencil,
     Trash2,
     Check,
-    Sparkles,
-    Shield,
-    ShieldCheck,
     RefreshCw,
     Loader2,
-    FileText,
     BookOpen,
     School,
-    GraduationCap,
     X,
     Plus,
     ChevronRight,
@@ -429,7 +421,7 @@ function syncFromClasses(): void {
         <!-- ============================================== -->
         <div
             v-if="isCreateModalOpen"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
         >
             <div class="relative w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl ring-1 ring-slate-900/10">
                 <div class="flex items-center justify-between border-b border-slate-100 pb-4">
@@ -529,7 +521,7 @@ function syncFromClasses(): void {
         <!-- ============================================== -->
         <div
             v-if="isEditModalOpen"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
         >
             <div class="relative w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl ring-1 ring-slate-900/10">
                 <div class="flex items-center justify-between border-b border-slate-100 pb-4">
@@ -603,7 +595,7 @@ function syncFromClasses(): void {
         <!-- ============================================== -->
         <div
             v-if="isDeleteModalOpen"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
         >
             <div class="relative w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl ring-1 ring-slate-900/10">
                 <div class="flex items-center gap-3 text-red-600 mb-3">

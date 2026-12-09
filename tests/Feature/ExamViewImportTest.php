@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use App\Support\QuizScoring;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 
@@ -780,4 +781,148 @@ test('examview: successfully imports True/False and Matching tables from docx as
         ]);
 
     @unlink($zipTemp);
+});
+
+/**
+ * A Blackboard 9 matching item as ExamView exports it: each statement has its own response_lid
+ * whose labels stand for the right-hand texts in their order.
+ *
+ * @param  list<array{0: string, 1: int}>  $statements  Statement text and the index of its right-hand text.
+ * @param  list<string>  $rightTexts
+ */
+function examViewMatchingItem(string $prompt, array $statements, array $rightTexts): string
+{
+    $material = fn (string $text): string => '<flow class="FORMATTED_TEXT_BLOCK"><material><mat_extension><mat_formattedtext type="SMART_TEXT">'.$text.'</mat_formattedtext></mat_extension></material></flow>';
+
+    $responses = '';
+    $conditions = '';
+    $ident = 1;
+    foreach ($statements as [$statement, $rightIndex]) {
+        $lid = 'answer_'.$ident;
+        $labels = '';
+        foreach (array_keys($rightTexts) as $index) {
+            $labels .= '<response_label ident="answer_'.($ident + 1 + $index).'" rarea="Ellipse" rrange="Exact" shuffle="Yes"/>';
+        }
+        $responses .= '<flow class="Block"><response_lid ident="'.$lid.'" rcardinality="Single" rtiming="No"><render_choice shuffle="Yes"><flow_label class="Block">'.$labels.'</flow_label></render_choice></response_lid>'.$material($statement).'</flow>';
+        $conditions .= '<respcondition><conditionvar><varequal case="No" respident="'.$lid.'">answer_'.($ident + 1 + $rightIndex).'</varequal></conditionvar></respcondition>';
+        $ident += count($rightTexts) + 1;
+    }
+
+    $right = implode('', array_map(fn (string $text): string => '<flow class="Block">'.$material($text).'</flow>', $rightTexts));
+
+    return '<item maxattempts="0"><itemmetadata><bbmd_questiontype>Matching</bbmd_questiontype><qmd_weighting>0.0</qmd_weighting></itemmetadata>'
+        .'<presentation><flow class="Block"><flow class="QUESTION_BLOCK">'.$material($prompt).'</flow>'
+        .'<flow class="RESPONSE_BLOCK">'.$responses.'</flow><flow class="RIGHT_MATCH_BLOCK">'.$right.'</flow></flow></presentation>'
+        .'<resprocessing scoremodel="SumOfScores">'.$conditions.'<respcondition title="incorrect"><conditionvar><other/></conditionvar><setvar variablename="SCORE" action="Set">0.0</setvar></respcondition></resprocessing></item>';
+}
+
+/**
+ * A Blackboard 9 choice item as ExamView exports it: choices answer_1, answer_2, ... with the key given.
+ *
+ * @param  list<string>  $choices
+ */
+function examViewChoiceItem(string $type, string $prompt, array $choices, string $key): string
+{
+    $material = fn (string $text): string => '<material><mat_extension><mat_formattedtext type="SMART_TEXT">'.$text.'</mat_formattedtext></mat_extension></material>';
+    $labels = '';
+    foreach ($choices as $index => $choice) {
+        $labels .= '<flow_label class="Block"><response_label ident="answer_'.($index + 1).'" shuffle="Yes" rarea="Ellipse" rrange="Exact"><flow_mat class="FORMATTED_TEXT_BLOCK">'.$material($choice).'</flow_mat></response_label></flow_label>';
+    }
+
+    return '<item maxattempts="0"><itemmetadata><bbmd_questiontype>'.$type.'</bbmd_questiontype><qmd_weighting>0.0</qmd_weighting></itemmetadata>'
+        .'<presentation><flow class="Block"><flow class="QUESTION_BLOCK"><flow class="FORMATTED_TEXT_BLOCK">'.$material($prompt).'</flow></flow>'
+        .'<flow class="RESPONSE_BLOCK"><response_lid ident="response" rcardinality="'.($type === 'Multiple Answer' ? 'Multiple' : 'Single').'" rtiming="No"><render_choice shuffle="No">'.$labels.'</render_choice></response_lid></flow></flow></presentation>'
+        .'<resprocessing scoremodel="SumOfScores"><respcondition title="correct"><conditionvar>'.$key.'</conditionvar><setvar variablename="SCORE" action="Set">SCORE.max</setvar></respcondition>'
+        .'<respcondition title="incorrect"><conditionvar><other/></conditionvar><setvar variablename="SCORE" action="Set">0.0</setvar></respcondition></resprocessing></item>';
+}
+
+test('examview: reads the 0-based key of multiple answer questions next to 1-based multiple choice keys', function () {
+    Storage::fake('public');
+    $teacher = User::factory()->create(['role' => 'guru']);
+    $varequal = fn (string $ident): string => '<varequal case="No" respident="response">'.$ident.'</varequal>';
+    $not = fn (string $ident): string => '<not>'.$varequal($ident).'</not>';
+
+    $zip = createSampleExamViewZip([
+        // ExamView: the key of a multiple choice names the choice itself (answer_2 is the second choice).
+        examViewChoiceItem('Multiple Choice', 'Sidang BPUPKI kedua dilaksanakan pada tanggal ....', ['29 Mei - 1 Juni 1945', '10 - 17 Juli 1945', '10-15 Agustus 1945'], $varequal('answer_2')),
+        // ... but the key of a multiple answer counts from answer_0 for the first choice.
+        examViewChoiceItem('Multiple Answer', 'Sikap yang tidak sesuai dengan nilai toleransi adalah ....', [
+            'Menghormati perbedaan agama teman.',
+            'Memaksakan pendapat sendiri saat diskusi.',
+            'Menolak bekerja sama dengan teman yang berbeda suku.',
+            'Mendengarkan pendapat teman hingga selesai.',
+        ], '<and>'.$not('answer_0').$varequal('answer_1').$varequal('answer_2').$not('answer_3').'</and>'),
+        examViewChoiceItem('Multiple Answer', 'Sikap toleransi dalam cerita adalah ....', ['Mengubah jadwal pertemuan.', 'Meminta Riko menjelaskan istilah.', 'Memaksa semua anggota.'], '<and>'.$varequal('answer_0').$varequal('answer_1').$not('answer_2').'</and>'),
+    ]);
+
+    $questions = $this->actingAs($teacher)->post(route('questions.import.examview'), ['file' => $zip])->assertOk()->json('questions');
+    $scoring = new QuizScoring;
+
+    expect($questions[0]['answer'])->toBe(1)
+        ->and($questions[1]['type'])->toBe('Checkboxes')
+        ->and($questions[1]['answer'])->toBe(['Memaksakan pendapat sendiri saat diskusi.', 'Menolak bekerja sama dengan teman yang berbeda suku.'])
+        ->and($scoring->isCorrect($questions[1], ['Memaksakan pendapat sendiri saat diskusi.', 'Menolak bekerja sama dengan teman yang berbeda suku.']))->toBeTrue()
+        ->and($questions[2]['answer'])->toBe(['Mengubah jadwal pertemuan.', 'Meminta Riko menjelaskan istilah.']);
+});
+
+test('examview: merges repeated matching answers and mixes a key given in the order of the statements', function () {
+    Storage::fake('public');
+    $teacher = User::factory()->create(['role' => 'guru']);
+
+    $zip = createSampleExamViewZip([
+        // Benar/Salah statements: the right-hand list repeats "Benar" and "Salah", the prompt is empty.
+        examViewMatchingItem('', [
+            ['Piagam Jakarta disusun tanggal 22 Juni 1945', 0],
+            ['Piagam Jakarta disusun oleh panitia 9', 1],
+            ['Ketua panitia 9 adalah Dr Radjiman', 2],
+            ['Perbedaan Piagam Jakarta dengan Pancasila ada pada sila kedua', 3],
+        ], ['Benar', 'Benar', 'Salah', 'Salah']),
+        examViewMatchingItem('Silakan pasangkan sumber norma berikut!', [
+            ['Negara', 0],
+            ['Adat istiadat', 1],
+            ['Tuhan', 2],
+            ['Hati nurani', 3],
+        ], ['Hukum', 'Kesopanan', 'Agama', 'Kesusilaan']),
+    ]);
+
+    $data = $this->actingAs($teacher)->post(route('questions.import.examview'), ['file' => $zip])->assertOk()->json();
+    [$trueFalse, $matching] = $data['questions'];
+
+    expect($trueFalse['title'])->toBe('Tentukan jawaban yang tepat untuk setiap pernyataan berikut.')
+        ->and($trueFalse['columns'])->toBe(['Benar', 'Salah'])
+        ->and($trueFalse['answer'])->toBe([0, 0, 1, 1])
+        ->and((new QuizScoring)->isCorrect($trueFalse, [0, 0, 1, 1]))->toBeTrue()
+        ->and(implode("\n", $data['warnings']))->toContain('teks soal kosong');
+
+    $key = [];
+    foreach ($matching['answer'] as $row => $column) {
+        $key[$matching['rows'][$row]] = $matching['columns'][$column];
+    }
+
+    expect($matching['columns'])->toEqualCanonicalizing(['Hukum', 'Kesopanan', 'Agama', 'Kesusilaan'])
+        ->and($matching['columns'])->not->toBe(['Hukum', 'Kesopanan', 'Agama', 'Kesusilaan'])
+        ->and($key)->toBe(['Negara' => 'Hukum', 'Adat istiadat' => 'Kesopanan', 'Tuhan' => 'Agama', 'Hati nurani' => 'Kesusilaan']);
+});
+
+test('examview: explains how to export a raw .bnk bank uploaded directly, and reads a zip holding both the bank and its export', function () {
+    Storage::fake('public');
+    $teacher = User::factory()->create(['role' => 'guru']);
+
+    $response = $this->actingAs($teacher)->postJson(route('questions.import.examview'), [
+        'file' => UploadedFile::fake()->create('soal_uas.bnk', 12, 'application/octet-stream'),
+    ]);
+
+    $response->assertStatus(422);
+    expect($response->json('message'))->toContain('soal_uas.bnk')
+        ->and($response->json('message'))->toContain('berkas .bnk mentah')
+        ->and($response->json('message'))->toContain('File -> Export -> Blackboard');
+
+    $zip = createSampleExamViewZip(
+        [examViewChoiceItem('Multiple Choice', 'Ibu kota Indonesia adalah ....', ['Bandung', 'Jakarta'], '<varequal case="No" respident="response">answer_2</varequal>')],
+        ['soal_uas.bnk' => 'binary bnk content'],
+    );
+
+    $this->actingAs($teacher)->post(route('questions.import.examview'), ['file' => $zip])
+        ->assertOk()
+        ->assertJsonPath('questions.0.answer', 1);
 });
