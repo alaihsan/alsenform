@@ -3985,74 +3985,87 @@ const submitAnotherResponse = () => {
         </div>
     </div>
 
-    <!-- Locked Screen Overlay -->
+    <!--
+        Locked: like a page of the form itself (its background, a white card under the theme colour),
+        saying in a few words what happened, that the answers are safe, and the one thing to do.
+    -->
     <div
         v-if="isLocked && !isSubmitted"
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="lock-title"
-        class="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-slate-950/85 p-4 backdrop-blur-md"
+        aria-describedby="lock-status"
+        :class="[
+            'af-page fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto px-4 py-10 sm:items-center',
+            design ? '' : (quizForm.settings.backgroundColorClass ?? 'bg-violet-50'),
+        ]"
+        :style="design ? pageBackgroundStyle(design) : undefined"
+        data-testid="lock-screen"
     >
-        <section class="w-full max-w-md rounded-3xl border border-slate-800 bg-slate-900/90 p-6 text-center text-white shadow-2xl backdrop-blur-xl sm:p-8">
-            <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-red-500/10 text-red-500">
-                <Lock class="h-8 w-8" />
-            </div>
-
-            <h2 id="lock-title" class="mt-6 text-2xl font-black tracking-tight text-white">Ujian Terkunci</h2>
-            <p class="mt-3 text-sm leading-relaxed text-slate-400">
-                Anda meninggalkan halaman ujian (pindah tab, membuka aplikasi lain, atau jendela kehilangan fokus). Jawaban Anda tetap tersimpan.
-            </p>
-
-            <div v-if="hasCountdownTimer && timeRemaining > 0" class="mt-5 flex items-center justify-center gap-2 text-sm text-slate-300">
-                <Clock class="h-4 w-4 text-indigo-400" />
-                <span>Sisa waktu <span class="font-bold tabular-nums text-white">{{ formattedTime }}</span></span>
-            </div>
-
-            <div class="mt-6 space-y-4 border-t border-slate-800/80 pt-6">
-                <div v-if="isSubmitting" class="rounded-2xl border border-slate-700/30 bg-slate-800/50 p-4 text-sm font-bold text-indigo-300">
-                    <div class="flex items-center justify-center gap-2">
-                        <RefreshCw class="h-4 w-4 animate-spin" />
-                        <span>Waktu habis. Mengirim jawaban...</span>
+        <div class="w-full max-w-[640px] space-y-3">
+            <section class="af-card overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+                <div :class="['af-header-bar h-2.5', themeClass]"></div>
+                <div class="px-6 pb-6 pt-5 sm:px-8">
+                    <p class="truncate text-sm text-slate-500">{{ quizForm.title }}</p>
+                    <div class="mt-4 flex items-center gap-3">
+                        <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-rose-50 text-rose-600">
+                            <Lock class="h-5 w-5" />
+                        </span>
+                        <h2 id="lock-title" class="text-2xl text-slate-900 sm:text-[28px]">Ujian terkunci</h2>
                     </div>
+                    <p class="mt-3 text-[15px] leading-relaxed text-slate-700">Anda keluar dari halaman ujian. Jawaban Anda tetap aman.</p>
                 </div>
 
-                <div v-else-if="hasRequestedUnlock" class="rounded-2xl border border-slate-700/30 bg-slate-800/50 p-4">
-                    <div class="flex items-center justify-center gap-2 text-sm font-bold text-amber-400">
-                        <RefreshCw class="h-4 w-4 animate-spin" />
-                        <span>Menunggu guru membuka kunci...</span>
+                <div id="lock-status" class="border-t border-slate-200 px-6 py-5 sm:px-8" aria-live="polite">
+                    <p v-if="isSubmitting" class="flex items-center gap-2.5 text-sm font-medium text-slate-700">
+                        <RefreshCw class="h-4 w-4 animate-spin text-slate-500" />
+                        Waktu habis. Jawaban sedang dikirim…
+                    </p>
+                    <div v-else-if="hasRequestedUnlock" class="flex items-start gap-3">
+                        <RefreshCw class="mt-0.5 h-4 w-4 shrink-0 animate-spin text-slate-500" />
+                        <p class="text-sm text-slate-700">
+                            <span class="block font-medium">Menunggu pengawas membuka kunci</span>
+                            <span class="text-slate-500">Halaman ini terbuka sendiri.</span>
+                        </p>
                     </div>
-                    <p class="mt-1.5 text-xs leading-relaxed text-slate-400">
-                        Guru sudah diberi tahu. Halaman ini terbuka sendiri begitu kunci dibuka, tidak perlu dimuat ulang.
+                    <p v-else-if="isConnectionLost" class="flex items-start gap-2.5 text-sm text-amber-800">
+                        <WifiOff class="mt-0.5 h-4 w-4 shrink-0" />
+                        Tidak ada koneksi. Pengawas diberi tahu begitu tersambung lagi.
+                    </p>
+                    <div v-else class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <p class="text-sm text-slate-500">Pengawas yang membuka kunci ujian Anda.</p>
+                        <button
+                            type="button"
+                            :class="[
+                                'af-button inline-flex items-center justify-center gap-2 rounded-md px-6 py-2.5 text-sm font-medium text-white shadow-sm transition hover:brightness-95 disabled:opacity-60',
+                                themeClass,
+                            ]"
+                            :disabled="isRequestingUnlock"
+                            data-testid="request-unlock"
+                            @click="requestUnlock"
+                        >
+                            <RefreshCw v-if="isRequestingUnlock" class="h-4 w-4 animate-spin" />
+                            Minta dibuka
+                        </button>
+                    </div>
+
+                    <p v-if="unlockError || submissionError" class="mt-3 text-sm text-rose-700" role="alert">
+                        {{ unlockError || submissionError }}
                     </p>
                 </div>
+            </section>
 
-                <div v-else class="space-y-3">
-                    <p v-if="isConnectionLost" class="text-xs leading-relaxed text-amber-300">
-                        Koneksi terputus. Kunci tercatat di perangkat ini dan dilaporkan ke guru / pengawas begitu koneksi pulih.
-                    </p>
-                    <p v-else class="text-xs leading-relaxed text-slate-400">
-                        Nama Anda sudah muncul di daftar siswa terkunci milik guru / pengawas. Tekan tombol di bawah agar guru tahu Anda menunggu.
-                    </p>
-                    <button
-                        type="button"
-                        class="flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-4 py-3.5 font-bold text-white shadow-lg transition-all hover:bg-indigo-500 disabled:opacity-60"
-                        :disabled="isRequestingUnlock || isConnectionLost"
-                        @click="requestUnlock"
-                    >
-                        <RefreshCw v-if="isRequestingUnlock" class="h-4 w-4 animate-spin" />
-                        <span>Minta Guru Membuka Kunci</span>
-                    </button>
-                </div>
-
-                <p v-if="hasCountdownTimer && !isSubmitting" class="text-xs leading-relaxed text-slate-500">
-                    Jika waktu habis sebelum kunci dibuka, jawaban yang sudah diisi terkirim otomatis.
-                </p>
-
-                <div v-if="unlockError || submissionError" class="rounded-xl border border-red-500/20 bg-red-500/10 p-3.5 text-xs font-medium text-red-400">
-                    {{ unlockError || submissionError }}
-                </div>
-            </div>
-        </section>
+            <section
+                v-if="hasCountdownTimer && timeRemaining > 0 && !isSubmitting"
+                class="af-card flex items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white px-6 py-4 sm:px-8"
+            >
+                <span class="flex items-center gap-2.5 text-sm text-slate-600" title="Jawaban terkirim otomatis bila waktu habis">
+                    <Clock class="h-4 w-4 shrink-0 text-slate-400" />
+                    Sisa waktu
+                </span>
+                <span class="shrink-0 whitespace-nowrap text-lg font-medium tabular-nums text-slate-900 sm:text-xl">{{ formattedTime }}</span>
+            </section>
+        </div>
     </div>
     </div>
 </template>

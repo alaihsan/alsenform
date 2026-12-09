@@ -217,7 +217,7 @@ const studentArticles: HelpArticle[] = [
         points: [
             {
                 title: 'Minta dibuka',
-                text: 'Nama Anda langsung muncul di daftar siswa terkunci milik guru atau pengawas. Tekan Minta Guru Membuka Kunci agar mereka tahu Anda menunggu.',
+                text: 'Nama Anda langsung muncul di daftar siswa terkunci milik guru atau pengawas. Tekan Minta dibuka agar mereka tahu Anda menunggu.',
             },
             { title: 'Terbuka sendiri', text: 'Setelah guru membuka kunci, halaman terbuka sendiri tanpa dimuat ulang dan Anda bisa melanjutkan.' },
             {

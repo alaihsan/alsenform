@@ -7,12 +7,12 @@ use App\Models\QuizResponse;
 use App\Models\QuizSession;
 use App\Models\QuizSessionSnapshot;
 use App\Support\DisplayTime;
+use App\Support\FormulaText;
 use App\Support\HtmlToPlainText;
 use App\Support\QuizFormPayloads;
 use App\Support\QuizItems;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Str;
 
 class ResponseHistoryController extends Controller
 {
@@ -31,7 +31,7 @@ class ResponseHistoryController extends Controller
         $describe = fn (array $answers): array => $questions
             ->map(fn (array $question, int $index): array => [
                 'number' => $index + 1,
-                'title' => Str::limit(trim((string) preg_replace('/\s+/u', ' ', $plainText->convert((string) ($question['title'] ?? '')))), 80),
+                'title' => FormulaText::limit(trim((string) preg_replace('/\s+/u', ' ', $plainText->convert((string) ($question['title'] ?? '')))), 80),
                 'answer' => implode(', ', $payloads->answerLabels($question, $answers[$question['id'] ?? ''] ?? null)),
             ])
             ->filter(fn (array $answer): bool => $answer['answer'] !== '')

@@ -10,6 +10,7 @@ import {
     Archive,
     ArchiveRestore,
     ArrowLeft,
+    Check,
     ChevronDown,
     ExternalLink,
     FileDown,
@@ -489,35 +490,48 @@ onMounted(reload);
                                     ><ImageIcon class="h-3 w-3" /> {{ item.mediaCount }}</span
                                 >
                             </div>
-                            <p class="mt-1.5 text-sm font-semibold text-slate-800">{{ item.title }}</p>
-                            <p v-if="item.options.length && !expanded.has(item.id)" class="mt-0.5 line-clamp-1 text-xs text-slate-500">
-                                <template v-for="(option, index) in item.options" :key="index"
-                                    ><span v-if="index > 0"> · </span>{{ String.fromCharCode(65 + index) }}. {{ option }}</template
-                                >
-                            </p>
+                            <!-- Closed: the question in two lines and its choices in one. Opened: the whole question, once. -->
+                            <template v-if="!expanded.has(item.id) || !item.question">
+                                <RichContent :content="item.title" as="p" class="mt-1.5 line-clamp-2 text-sm font-semibold text-slate-800" />
+                                <p v-if="item.options.length" class="mt-0.5 line-clamp-1 text-xs text-slate-500">
+                                    <template v-for="(option, index) in item.options" :key="index"
+                                        ><span v-if="index > 0" class="text-slate-300"> · </span>{{ String.fromCharCode(65 + index) }}.
+                                        <RichContent :content="option"
+                                    /></template>
+                                </p>
+                            </template>
 
-                            <div v-if="expanded.has(item.id) && item.question" class="mt-3 space-y-2 rounded-xl bg-slate-50 p-3 text-sm">
-                                <RichContent :content="item.question.title" class="block font-semibold text-slate-900" />
+                            <div v-else class="mt-2 space-y-2.5 text-sm" data-testid="bank-question-full">
+                                <RichContent :content="item.question.title" as="p" class="font-semibold text-slate-900" />
                                 <RichContent v-if="item.question.description" :content="item.question.description" as="p" class="text-slate-600" />
                                 <ol v-if="Array.isArray(item.question.options) && item.question.options.length" class="space-y-1">
                                     <li
                                         v-for="(option, index) in item.question.options"
                                         :key="index"
                                         :class="[
-                                            'flex gap-2 rounded-lg px-2 py-1',
-                                            isKeyOption(item, option, index) ? 'bg-emerald-100 font-semibold text-emerald-900' : 'text-slate-700',
+                                            'flex items-start gap-2 rounded-lg px-2.5 py-1.5',
+                                            isKeyOption(item, option, index) ? 'bg-emerald-50 text-emerald-900' : 'text-slate-700',
                                         ]"
                                     >
-                                        <span class="w-5 shrink-0 font-bold">{{ String.fromCharCode(65 + index) }}.</span>
+                                        <span
+                                            :class="[
+                                                'flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold',
+                                                isKeyOption(item, option, index) ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-500',
+                                            ]"
+                                            :title="isKeyOption(item, option, index) ? 'Kunci jawaban' : undefined"
+                                        >
+                                            <Check v-if="isKeyOption(item, option, index)" class="h-3 w-3 stroke-[3]" />
+                                            <template v-else>{{ String.fromCharCode(65 + index) }}</template>
+                                        </span>
                                         <RichContent :content="option" class="flex-1" />
-                                        <span v-if="isKeyOption(item, option, index)" class="text-xs font-bold">Kunci</span>
                                     </li>
                                 </ol>
                                 <p v-if="Array.isArray(item.question.rows) && item.question.rows.length" class="text-xs text-slate-500">
                                     Baris: {{ item.question.rows.join(', ') }} · Kolom: {{ (item.question.columns ?? []).join(', ') }}
                                 </p>
-                                <p v-if="textKey(item)" class="rounded-lg bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-900">
-                                    Kunci: {{ textKey(item) }}
+                                <p v-if="textKey(item)" class="flex items-start gap-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-emerald-900">
+                                    <Check class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                                    <RichContent :content="textKey(item)" />
                                 </p>
                             </div>
 

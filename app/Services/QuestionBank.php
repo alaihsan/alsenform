@@ -6,6 +6,7 @@ use App\Models\QuestionBankItem;
 use App\Models\QuizForm;
 use App\Models\User;
 use App\Support\ExamLayout;
+use App\Support\FormulaText;
 use App\Support\QuizItems;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -421,7 +422,7 @@ class QuestionBank
     {
         $question = $item->question ?? [];
         $options = array_values(array_filter(array_map(
-            fn (mixed $option): string => Str::limit($this->plain($option), 80),
+            fn (mixed $option): string => FormulaText::limit($this->plain($option), 80),
             is_array($question['options'] ?? null) ? $question['options'] : [],
         ), fn (string $option): bool => $option !== ''));
         $answer = $question['answer'] ?? null;
@@ -429,8 +430,8 @@ class QuestionBank
         return [
             'id' => $item->id,
             'type' => $item->type,
-            'title' => Str::limit($this->plain($question['title'] ?? ''), 300),
-            'description' => Str::limit($this->plain($question['description'] ?? ''), 160),
+            'title' => FormulaText::limit($this->plain($question['title'] ?? ''), 300),
+            'description' => FormulaText::limit($this->plain($question['description'] ?? ''), 160),
             'options' => array_slice($options, 0, 6),
             'optionCount' => count($options),
             'points' => (int) ($question['points'] ?? 0),
