@@ -40,4 +40,16 @@ class UpdateQuizFolderRequest extends FormRequest
             ],
         ];
     }
+
+    /**
+     * @return array{'name.required': string, 'name.max': string, 'name.unique': string}
+     */
+    public function messages(): array
+    {
+        return [
+            'name.required' => 'Nama folder tidak boleh kosong.',
+            'name.max' => 'Nama folder paling panjang 80 karakter.',
+            'name.unique' => 'Folder dengan nama ini sudah ada.',
+        ];
+    }
 }

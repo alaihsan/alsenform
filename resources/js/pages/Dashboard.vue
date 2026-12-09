@@ -22,12 +22,16 @@ import {
     Award,
     BookOpen,
     ChartColumn,
+    Check,
+    ChevronRight,
     Clipboard,
     ClipboardList,
     Coins,
     ExternalLink,
     FilePenLine,
     Folder,
+    FolderInput,
+    FolderOpen,
     FolderPlus,
     GraduationCap,
     Grid3X3,
@@ -134,7 +138,16 @@ const { toastMessage, showToast } = useToast();
 const folderModalMode = ref<FolderModalMode | null>(null);
 const selectedFolder = ref<QuizFolder | null>(null);
 const folderNameInput = ref('');
-const folderDeleteConfirmation = ref('');
+const folderNameError = ref('');
+const folderNameField = ref<HTMLInputElement | null>(null);
+/** Pindahkan ke folder: the form, and where it goes: a folder, out of its folder ('none'), or a new folder ('new'). */
+const formToMove = ref<RecentForm | null>(null);
+const moveTarget = ref<number | 'none' | 'new' | null>(null);
+const newFolderName = ref('');
+const newFolderField = ref<HTMLInputElement | null>(null);
+const isMovingForm = ref(false);
+const moveError = ref('');
+const moveDialog = ref<HTMLElement | null>(null);
 const formDeleteMode = ref<FormDeleteMode | null>(null);
 const selectedForm = ref<RecentForm | null>(null);
 const formDeleteConfirmation = ref('');
@@ -146,6 +159,8 @@ const isRenamingForm = ref(false);
 const formRenameField = ref<HTMLInputElement | null>(null);
 const normalizedSearchQuery = computed(() => searchQuery.value.trim().toLowerCase());
 const folders = computed(() => props.folders);
+/** A colleague's exam shared with you keeps its owner's folder, which is not one of yours to open. */
+const ownFolderIds = computed(() => new Set(folders.value.map((folder) => folder.id)));
 const filteredRecentForms = computed(() => {
     const filtered = props.recentForms.filter((form) => {
         const matchesSearch =
@@ -209,6 +224,31 @@ const statusFilterLabel = computed(() => {
     return 'Semua formulir';
 });
 const activeFolderFilter = computed(() => folders.value.find((folder) => folder.id === folderFilter.value) ?? null);
+/** Folders whose name matches the search, like the forms. */
+const visibleFolders = computed(() =>
+    normalizedSearchQuery.value ? folders.value.filter((folder) => folder.name.toLowerCase().includes(normalizedSearchQuery.value)) : folders.value,
+);
+/** The folders sit above the forms on Beranda: not inside a folder, in Sampah, or for a search no folder matches. */
+const showFolders = computed(
+    () => !isStudent.value && statusFilter.value !== 'trash' && !activeFolderFilter.value && (!normalizedSearchQuery.value || visibleFolders.value.length > 0),
+);
+const draggedForm = computed(() => props.recentForms.find((form) => form.id === draggedFormId.value) ?? null);
+const canMoveForm = computed(() => {
+    const form = formToMove.value;
+    const target = moveTarget.value;
+
+    if (!form || target === null || isMovingForm.value) {
+        return false;
+    }
+    if (target === 'new') {
+        return newFolderName.value.trim() !== '';
+    }
+    if (target === 'none') {
+        return Boolean(form.folderId);
+    }
+
+    return target !== form.folderId;
+});
 
 function copyPublicUrl(form: RecentForm): void {
     copyText(form.publicUrl).then((isCopied) => showToast(isCopied ? 'Tautan publik disalin' : 'Browser tidak mengizinkan copy otomatis'));
@@ -217,7 +257,7 @@ function copyPublicUrl(form: RecentForm): void {
 
 /** A menu item that opened a dialog leaves the focus there, not on the ⋮ the menu came from. */
 function keepDialogFocus(event: Event): void {
-    if (folderModalMode.value || formDeleteMode.value || formToRename.value) {
+    if (folderModalMode.value || formDeleteMode.value || formToRename.value || formToMove.value) {
         event.preventDefault();
     }
 }
@@ -280,26 +320,41 @@ function duplicateForm(form: RecentForm): void {
     router.post(form.duplicateUrl);
 }
 
+function openFolder(folder: QuizFolder): void {
+    folderFilter.value = folder.id;
+    searchQuery.value = '';
+}
+
+/** The name field ready to type in (over the old name when renaming). */
+function focusFolderNameField(): void {
+    nextTick(() => {
+        folderNameField.value?.focus();
+        folderNameField.value?.select();
+    });
+}
+
 function openCreateFolderModal(): void {
     selectedFolder.value = null;
     folderNameInput.value = '';
-    folderDeleteConfirmation.value = '';
+    folderNameError.value = '';
     folderModalMode.value = 'create';
+    focusFolderNameField();
 }
 
 function openRenameFolderModal(folder: QuizFolder): void {
     activeFolderMenuId.value = null;
     selectedFolder.value = folder;
     folderNameInput.value = folder.name;
-    folderDeleteConfirmation.value = '';
+    folderNameError.value = '';
     folderModalMode.value = 'rename';
+    focusFolderNameField();
 }
 
 function openDeleteFolderModal(folder: QuizFolder): void {
     activeFolderMenuId.value = null;
     selectedFolder.value = folder;
     folderNameInput.value = folder.name;
-    folderDeleteConfirmation.value = '';
+    folderNameError.value = '';
     folderModalMode.value = 'delete';
 }
 
@@ -307,7 +362,11 @@ function closeFolderModal(): void {
     folderModalMode.value = null;
     selectedFolder.value = null;
     folderNameInput.value = '';
-    folderDeleteConfirmation.value = '';
+    folderNameError.value = '';
+}
+
+function showFolderNameError(errors: Record<string, string>): void {
+    folderNameError.value = errors.name ?? 'Folder belum bisa disimpan. Coba lagi.';
 }
 
 function submitFolderModal(): void {
@@ -327,6 +386,7 @@ function submitFolderModal(): void {
                     closeFolderModal();
                     showToast('Folder dibuat');
                 },
+                onError: showFolderNameError,
             },
         );
 
@@ -347,15 +407,16 @@ function submitFolderModal(): void {
                 preserveScroll: true,
                 onSuccess: () => {
                     closeFolderModal();
-                    showToast('Folder diganti nama');
+                    showToast('Nama folder diganti');
                 },
+                onError: showFolderNameError,
             },
         );
 
         return;
     }
 
-    if (folderModalMode.value === 'delete' && selectedFolder.value && folderDeleteConfirmation.value === selectedFolder.value.name) {
+    if (folderModalMode.value === 'delete' && selectedFolder.value) {
         router.delete(selectedFolder.value.deleteUrl, {
             preserveScroll: true,
             onSuccess: () => {
@@ -370,23 +431,68 @@ function submitFolderModal(): void {
     }
 }
 
-function moveToFolder(form: RecentForm): void {
+function openMoveDialog(form: RecentForm): void {
     activeMenuId.value = null;
+    formToMove.value = form;
+    moveTarget.value = null;
+    newFolderName.value = '';
+    moveError.value = '';
+    // The keyboard starts on the first folder it can pick, so Escape and the arrows work at once.
+    nextTick(() => {
+        const dialog = moveDialog.value;
+        (dialog?.querySelector<HTMLElement>('[role="radio"]:not([disabled])') ?? dialog?.querySelector<HTMLElement>('form button'))?.focus();
+    });
+}
 
-    const folder = window.prompt('Nama folder', form.folder ?? '');
+function closeMoveDialog(): void {
+    const movedFormId = formToMove.value?.id;
 
-    if (folder === null) {
+    formToMove.value = null;
+    moveTarget.value = null;
+    newFolderName.value = '';
+    moveError.value = '';
+    // Back on the ⋮ the dialog came from, when the card is still on the page.
+    nextTick(() => document.querySelector<HTMLElement>(`[data-form-menu-trigger="${movedFormId}"]`)?.focus());
+}
+
+function chooseNewFolder(): void {
+    moveTarget.value = 'new';
+    nextTick(() => newFolderField.value?.focus());
+}
+
+/** Into a folder, out of its folder, or into a new folder made with the name typed. */
+function submitMoveDialog(): void {
+    const form = formToMove.value;
+    const target = moveTarget.value;
+
+    if (!form || target === null || !canMoveForm.value) {
         return;
     }
 
-    router.patch(
-        form.moveFolderUrl,
-        { folder },
-        {
-            preserveScroll: true,
-            onSuccess: () => showToast(folder.trim() ? 'Formulir dipindahkan ke folder' : 'Formulir dikeluarkan dari folder'),
+    const folderName =
+        target === 'new' ? newFolderName.value.trim() : target === 'none' ? null : (folders.value.find((folder) => folder.id === target)?.name ?? null);
+
+    isMovingForm.value = true;
+    moveError.value = '';
+    router.patch(form.moveFolderUrl, target === 'new' ? { folder: folderName } : { folder_id: target === 'none' ? null : target }, {
+        preserveScroll: true,
+        onSuccess: () => {
+            // A dialog opened for another form while this one was on its way stays open.
+            if (formToMove.value?.id === form.id) {
+                closeMoveDialog();
+            }
+            showToast(folderName ? `Dipindahkan ke ${folderName}` : 'Dikeluarkan dari folder');
         },
-    );
+        onError: (errors) => {
+            // Most likely the folder was deleted in another tab: say so and show the folders as they are now.
+            moveError.value = Object.values(errors)[0] ?? 'Formulir belum bisa dipindahkan. Coba lagi.';
+            moveTarget.value = null;
+            router.reload({ only: ['folders'] });
+        },
+        onFinish: () => {
+            isMovingForm.value = false;
+        },
+    });
 }
 
 function removeFromFolder(form: RecentForm): void {
@@ -1317,9 +1423,137 @@ function closeDonationModal(): void {
         </section>
 
         <section class="mx-auto max-w-[1180px] px-4 py-6 sm:px-6">
-            <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                    <h2 class="text-base font-semibold">
+            <!-- Folders, like a file manager: open one to see its forms, drop a form on one to move it there. -->
+            <div v-if="showFolders" class="mb-8" data-testid="folder-list">
+                <div class="mb-3 flex items-baseline justify-between gap-3">
+                    <h2 class="text-base font-semibold">Folder</h2>
+                    <p v-if="folders.length" class="hidden text-xs text-slate-500 sm:block">Klik untuk membuka · seret formulir ke folder untuk memindahkannya</p>
+                </div>
+                <div class="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-3 lg:grid-cols-4">
+                    <div
+                        v-for="folder in visibleFolders"
+                        :key="folder.id"
+                        data-testid="folder-tile"
+                        :class="[
+                            'flex h-16 min-w-0 items-center rounded-xl border pr-1.5 transition',
+                            activeDropFolderId === folder.id
+                                ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-200'
+                                : draggedFormId
+                                  ? 'border-dashed border-emerald-300 bg-white'
+                                  : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50',
+                        ]"
+                        @dragover.prevent="activeDropFolderId = folder.id"
+                        @dragleave="activeDropFolderId = null"
+                        @drop.prevent="dropFormIntoFolder(folder)"
+                    >
+                        <button
+                            type="button"
+                            class="flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-l-xl pl-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 sm:gap-3 sm:pl-4"
+                            @click="openFolder(folder)"
+                        >
+                            <component
+                                :is="activeDropFolderId === folder.id ? FolderOpen : Folder"
+                                class="h-6 w-6 shrink-0 fill-emerald-100 text-emerald-600"
+                                aria-hidden="true"
+                            />
+                            <span class="min-w-0">
+                                <span class="block truncate text-sm font-semibold text-slate-800">{{ folder.name }}</span>
+                                <span class="block text-xs text-slate-500">{{ folder.formsCount ? `${folder.formsCount} formulir` : 'Kosong' }}</span>
+                            </span>
+                        </button>
+                        <DropdownMenu
+                            :open="activeFolderMenuId === folder.id"
+                            :modal="false"
+                            @update:open="(isOpen: boolean) => setFolderMenuOpen(folder.id, isOpen)"
+                        >
+                            <DropdownMenuTrigger :as-child="true">
+                                <button
+                                    type="button"
+                                    :aria-label="`Opsi folder ${folder.name}`"
+                                    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-800 data-[state=open]:bg-slate-100 data-[state=open]:text-slate-800"
+                                >
+                                    <MoreVertical class="h-5 w-5" />
+                                </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                                align="end"
+                                :collision-padding="12"
+                                class="max-h-[var(--radix-dropdown-menu-content-available-height)] w-44 overflow-y-auto overscroll-contain rounded-2xl border-slate-200 bg-white p-2 shadow-xl"
+                                @close-auto-focus="keepDialogFocus"
+                            >
+                                <DropdownMenuItem :class="menuItemClass" @select="openRenameFolderModal(folder)">
+                                    <PencilLine class="h-4 w-4" />
+                                    Ganti nama
+                                </DropdownMenuItem>
+                                <DropdownMenuItem :class="dangerMenuItemClass" @select="openDeleteFolderModal(folder)">
+                                    <Trash2 class="h-4 w-4" />
+                                    Hapus folder
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>
+                    <button
+                        v-if="!normalizedSearchQuery"
+                        type="button"
+                        data-testid="new-folder"
+                        class="flex h-16 items-center gap-2.5 rounded-xl border border-dashed border-slate-300 px-3 text-sm sm:gap-3 sm:px-4 font-semibold text-slate-600 transition hover:border-emerald-400 hover:bg-emerald-50 hover:text-emerald-700"
+                        @click="openCreateFolderModal"
+                    >
+                        <FolderPlus class="h-5 w-5" />
+                        Folder baru
+                    </button>
+                </div>
+                <p v-if="!folders.length" class="mt-2 text-xs text-slate-500">Kelompokkan formulir per kelas, mapel, atau semester.</p>
+            </div>
+
+            <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div class="min-w-0">
+                    <!-- Inside a folder: where you are, the way back, and what the folder can do. -->
+                    <nav v-if="activeFolderFilter" aria-label="Lokasi" class="flex min-w-0 items-center gap-1 text-base font-semibold" data-testid="folder-breadcrumb">
+                        <button
+                            type="button"
+                            class="shrink-0 rounded-md px-1 py-0.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                            @click="folderFilter = ''"
+                        >
+                            Semua formulir
+                        </button>
+                        <ChevronRight class="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+                        <span class="flex min-w-0 items-center gap-1.5 px-1 text-slate-900" aria-current="page">
+                            <FolderOpen class="h-5 w-5 shrink-0 fill-emerald-100 text-emerald-600" aria-hidden="true" />
+                            <span class="truncate">{{ activeFolderFilter.name }}</span>
+                        </span>
+                        <DropdownMenu
+                            :open="activeFolderMenuId === activeFolderFilter.id"
+                            :modal="false"
+                            @update:open="(isOpen: boolean) => setFolderMenuOpen(activeFolderFilter!.id, isOpen)"
+                        >
+                            <DropdownMenuTrigger :as-child="true">
+                                <button
+                                    type="button"
+                                    :aria-label="`Opsi folder ${activeFolderFilter.name}`"
+                                    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-slate-800 data-[state=open]:bg-slate-100"
+                                >
+                                    <MoreVertical class="h-5 w-5" />
+                                </button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                                align="start"
+                                :collision-padding="12"
+                                class="max-h-[var(--radix-dropdown-menu-content-available-height)] w-44 overflow-y-auto overscroll-contain rounded-2xl border-slate-200 bg-white p-2 shadow-xl"
+                                @close-auto-focus="keepDialogFocus"
+                            >
+                                <DropdownMenuItem :class="menuItemClass" @select="openRenameFolderModal(activeFolderFilter!)">
+                                    <PencilLine class="h-4 w-4" />
+                                    Ganti nama
+                                </DropdownMenuItem>
+                                <DropdownMenuItem :class="dangerMenuItemClass" @select="openDeleteFolderModal(activeFolderFilter!)">
+                                    <Trash2 class="h-4 w-4" />
+                                    Hapus folder
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </nav>
+                    <h2 v-else class="text-base font-semibold">
                         {{ isStudent ? 'Daftar Ujian' : 'Formulir terbaru' }}
                         <span v-if="filteredRecentForms.length" class="text-xs font-normal text-slate-500">({{ filteredRecentForms.length }})</span>
                     </h2>
@@ -1328,49 +1562,27 @@ function closeDonationModal(): void {
                     </p>
                     <p v-else-if="isStudent" class="mt-0.5 text-xs text-slate-500">Pilih ujian di bawah ini untuk mulai mengerjakan</p>
                 </div>
-                <div class="flex flex-wrap items-center gap-3 text-slate-600">
-                    <button
-                        v-if="!isStudent"
-                        type="button"
-                        aria-label="Buat folder"
-                        class="flex h-9 items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
-                        @click="openCreateFolderModal"
-                    >
-                        <FolderPlus class="h-4 w-4" />
-                        Folder
-                    </button>
-                    <div class="relative">
-                        <select
-                            v-if="isStudent"
-                            v-model="statusFilter"
-                            class="h-9 rounded-full border border-slate-200 bg-white py-1.5 pl-3 pr-8 text-xs font-semibold text-slate-700 shadow-sm focus:border-emerald-500 focus:ring-emerald-500"
-                            aria-label="Filter formulir"
-                        >
-                            <option value="all">Semua Formulir</option>
-                            <option value="pending">Belum Dikerjakan</option>
-                            <option value="completed">Sudah Dikerjakan</option>
-                        </select>
-                        <select
-                            v-else
-                            v-model="statusFilter"
-                            class="h-9 rounded-full border border-slate-200 bg-white py-1.5 pl-3 pr-8 text-xs font-semibold text-slate-700 shadow-sm focus:border-emerald-500 focus:ring-emerald-500"
-                            aria-label="Saring formulir"
-                        >
-                            <option value="all">Semua formulir</option>
-                            <option value="published">Terbit</option>
-                            <option value="draft">Draf</option>
-                            <option value="trash">Sampah</option>
-                        </select>
-                    </div>
+                <div class="flex flex-wrap items-center gap-2 text-slate-600">
                     <select
-                        v-if="!isStudent"
-                        v-model="folderFilter"
-                        class="h-9 max-w-40 rounded-full border border-slate-200 bg-white py-1.5 pl-3 pr-8 text-xs font-semibold text-slate-700 shadow-sm focus:border-emerald-500 focus:ring-emerald-500"
-                        aria-label="Saring folder"
-                        :disabled="!folders.length || statusFilter === 'trash'"
+                        v-if="isStudent"
+                        v-model="statusFilter"
+                        class="h-9 rounded-full border border-slate-200 bg-white py-1.5 pl-3 pr-8 text-xs font-semibold text-slate-700 shadow-sm focus:border-emerald-500 focus:ring-emerald-500"
+                        aria-label="Filter formulir"
                     >
-                        <option value="">Semua folder</option>
-                        <option v-for="folder in folders" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
+                        <option value="all">Semua Formulir</option>
+                        <option value="pending">Belum Dikerjakan</option>
+                        <option value="completed">Sudah Dikerjakan</option>
+                    </select>
+                    <select
+                        v-else
+                        v-model="statusFilter"
+                        class="h-9 rounded-full border border-slate-200 bg-white py-1.5 pl-3 pr-8 text-xs font-semibold text-slate-700 shadow-sm focus:border-emerald-500 focus:ring-emerald-500"
+                        aria-label="Saring formulir"
+                    >
+                        <option value="all">Semua formulir</option>
+                        <option value="published">Terbit</option>
+                        <option value="draft">Draf</option>
+                        <option value="trash">Sampah</option>
                     </select>
                     <button
                         type="button"
@@ -1389,130 +1601,41 @@ function closeDonationModal(): void {
                     >
                         <AArrowDown :class="['h-6 w-6 transition-transform', sortDirection === 'asc' ? 'rotate-180' : '']" />
                     </button>
-                    <button
-                        v-if="!isStudent"
-                        type="button"
-                        aria-label="Kembali ke semua folder"
-                        class="rounded-full p-1.5 hover:bg-slate-100"
-                        @click="folderFilter = ''"
-                    >
-                        <Folder class="h-7 w-7" />
-                    </button>
                 </div>
             </div>
 
             <div
-                v-if="activeFolderFilter || statusFilter !== 'all' || searchQuery.trim()"
+                v-if="!activeFolderFilter && (statusFilter !== 'all' || searchQuery.trim())"
                 class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3"
             >
                 <div class="flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-600">
-                    <button
-                        type="button"
-                        class="with-tooltip text-emerald-700 hover:text-emerald-800"
-                        aria-label="Kembali ke beranda"
-                        @click="goHome"
-                    >
-                        Beranda
-                    </button>
-                    <span>/</span>
-                    <span class="min-w-0 truncate text-slate-900">
-                        {{ activeFolderFilter?.name ?? statusFilterLabel }}
-                    </span>
+                    <button type="button" class="text-emerald-700 hover:text-emerald-800" @click="goHome">Beranda</button>
+                    <ChevronRight class="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+                    <span class="min-w-0 truncate text-slate-900">{{ searchQuery.trim() ? 'Hasil pencarian' : statusFilterLabel }}</span>
                 </div>
                 <button
                     type="button"
-                    class="with-tooltip rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                    aria-label="Hapus saringan dan kembali ke beranda"
+                    class="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                     @click="goHome"
                 >
                     Kembali ke Beranda
                 </button>
             </div>
 
+            <!-- While a form of a folder is dragged: drop it here to take it out of its folder. -->
             <div
-                v-if="draggedFormId || activeFolderFilter"
+                v-if="draggedForm?.folderId"
                 :class="[
-                    'mb-4 flex items-center justify-between gap-3 rounded-2xl border border-dashed px-4 py-3 transition',
-                    isHomeDropActive ? 'border-emerald-400 bg-emerald-50 text-emerald-800' : 'border-slate-300 bg-white text-slate-600',
+                    'mb-4 flex items-center gap-3 rounded-2xl border-2 border-dashed px-4 py-3 text-sm font-semibold transition',
+                    isHomeDropActive ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-slate-300 bg-white text-slate-600',
                 ]"
+                data-testid="folder-drop-out"
                 @dragover.prevent="isHomeDropActive = true"
                 @dragleave="isHomeDropActive = false"
                 @drop.prevent="dropFormOutOfFolder"
             >
-                <div class="min-w-0">
-                    <p class="text-sm font-bold">Semua formulir / Beranda</p>
-                    <p class="mt-1 text-xs font-semibold text-slate-500">Lepas formulir di sini untuk mengeluarkannya dari folder.</p>
-                </div>
-                <button
-                    type="button"
-                    class="with-tooltip rounded-full bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-700"
-                    aria-label="Tampilkan semua formulir"
-                    @click="folderFilter = ''"
-                >
-                    Lihat Beranda
-                </button>
-            </div>
-
-            <div v-if="!isStudent && folders.length" class="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
-                <article
-                    v-for="folder in folders"
-                    :key="folder.id"
-                    role="button"
-                    tabindex="0"
-                    :class="[
-                        'group relative flex aspect-[500/309] min-w-0 flex-col justify-between rounded-xl border p-3 text-left transition',
-                        activeDropFolderId === folder.id
-                            ? 'border-emerald-400 bg-emerald-50 shadow-sm'
-                            : folderFilter === folder.id
-                              ? 'border-indigo-300 bg-indigo-50'
-                              : 'border-slate-200 bg-white hover:bg-slate-50',
-                    ]"
-                    @click="folderFilter = folder.id"
-                    @dragover.prevent="activeDropFolderId = folder.id"
-                    @dragleave="activeDropFolderId = null"
-                    @drop.prevent="dropFormIntoFolder(folder)"
-                >
-                    <span class="flex items-start justify-between gap-3">
-                        <Folder class="h-16 w-16 shrink-0 text-emerald-500" />
-                        <DropdownMenu
-                            :open="activeFolderMenuId === folder.id"
-                            :modal="false"
-                            @update:open="(isOpen: boolean) => setFolderMenuOpen(folder.id, isOpen)"
-                        >
-                            <DropdownMenuTrigger :as-child="true">
-                                <button
-                                    type="button"
-                                    aria-label="Opsi folder"
-                                    class="rounded-full p-1 text-slate-500 hover:bg-white hover:text-slate-800 data-[state=open]:bg-white data-[state=open]:text-slate-800"
-                                    @click.stop
-                                >
-                                    <MoreVertical class="h-5 w-5" />
-                                </button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent
-                                align="end"
-                                :collision-padding="12"
-                                class="max-h-[var(--radix-dropdown-menu-content-available-height)] w-44 overflow-y-auto overscroll-contain rounded-2xl border-slate-200 bg-white p-2 shadow-xl"
-                                @close-auto-focus="keepDialogFocus"
-                            >
-                                <DropdownMenuItem :class="menuItemClass" @select="openRenameFolderModal(folder)">
-                                    <FilePenLine class="h-4 w-4" />
-                                    Ganti nama
-                                </DropdownMenuItem>
-                                <DropdownMenuItem :class="dangerMenuItemClass" @select="openDeleteFolderModal(folder)">
-                                    <Trash2 class="h-4 w-4" />
-                                    Hapus
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    </span>
-                    <span class="min-w-0">
-                        <span class="block truncate text-sm font-semibold text-slate-800">{{ folder.name }}</span>
-                        <span class="mt-1 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-500">
-                            {{ folder.formsCount }} formulir
-                        </span>
-                    </span>
-                </article>
+                <FolderInput class="h-5 w-5 shrink-0 rotate-180" aria-hidden="true" />
+                Lepas di sini untuk mengeluarkan dari folder {{ draggedForm.folder }}
             </div>
 
             <div
@@ -1665,6 +1788,19 @@ function closeDonationModal(): void {
                                 {{ form.title }}
                             </h3>
 
+                            <!-- Teacher, on Beranda: the folder the form is in, a click away. -->
+                            <button
+                                v-if="!isStudent && form.folderId && ownFolderIds.has(form.folderId) && !form.isTrashed && !activeFolderFilter"
+                                type="button"
+                                class="mt-1 inline-flex max-w-full items-center gap-1 rounded text-[11px] font-medium text-slate-500 hover:text-emerald-700"
+                                :title="`Buka folder ${form.folder}`"
+                                data-testid="form-folder"
+                                @click="folderFilter = form.folderId ?? ''"
+                            >
+                                <Folder class="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span class="truncate">{{ form.folder }}</span>
+                            </button>
+
                             <!-- Student: done or not, under the title -->
                             <div v-if="isStudent" class="mt-1.5 flex flex-wrap gap-1.5">
                                 <span
@@ -1743,6 +1879,7 @@ function closeDonationModal(): void {
                                             type="button"
                                             aria-label="Opsi formulir"
                                             data-testid="form-menu-button"
+                                            :data-form-menu-trigger="form.id"
                                             class="flex h-8 w-8 items-center justify-center rounded-full text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 data-[state=open]:bg-slate-100 data-[state=open]:text-slate-900"
                                         >
                                             <MoreVertical class="h-5 w-5" />
@@ -1779,8 +1916,8 @@ function closeDonationModal(): void {
                                                 <ClipboardList class="h-4 w-4" />
                                                 Duplikat
                                             </DropdownMenuItem>
-                                            <DropdownMenuItem :class="menuItemClass" @select="moveToFolder(form)">
-                                                <Folder class="h-4 w-4" />
+                                            <DropdownMenuItem :class="menuItemClass" data-testid="form-move" @select="openMoveDialog(form)">
+                                                <FolderInput class="h-4 w-4" />
                                                 Pindahkan ke folder
                                             </DropdownMenuItem>
                                             <DropdownMenuItem v-if="form.folderId" :class="menuItemClass" @select="removeFromFolder(form)">
@@ -1818,6 +1955,26 @@ function closeDonationModal(): void {
                 </article>
             </div>
 
+            <div
+                v-else-if="activeFolderFilter && !searchQuery.trim() && statusFilter === 'all'"
+                class="rounded-3xl border border-dashed border-slate-300 bg-slate-50 px-6 py-12 text-center"
+                data-testid="folder-empty"
+            >
+                <FolderOpen class="mx-auto h-10 w-10 fill-emerald-50 text-emerald-500" />
+                <h3 class="mt-4 text-lg font-semibold text-slate-700">Folder ini masih kosong</h3>
+                <p class="mx-auto mt-2 max-w-md text-sm text-slate-500">
+                    Di <span class="font-semibold text-slate-700">Semua formulir</span>, buka menu ⋮ pada formulir lalu pilih
+                    <span class="font-semibold text-slate-700">Pindahkan ke folder</span>, atau seret kartunya ke folder ini.
+                </p>
+                <button
+                    type="button"
+                    class="mt-5 rounded-full bg-slate-900 px-4 py-2 text-sm font-bold text-white hover:bg-slate-700"
+                    @click="folderFilter = ''"
+                >
+                    Lihat semua formulir
+                </button>
+            </div>
+
             <div v-else class="rounded-3xl border border-dashed border-slate-300 bg-slate-50 px-6 py-12 text-center">
                 <ClipboardList class="mx-auto h-10 w-10 text-slate-400" />
                 <h3 class="mt-4 text-lg font-semibold text-slate-700">
@@ -1851,66 +2008,189 @@ function closeDonationModal(): void {
             {{ toastMessage }}
         </div>
 
-        <div v-if="folderModalMode" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4">
-            <section class="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+        <div
+            v-if="folderModalMode"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4"
+            data-testid="folder-modal"
+            @click.self="closeFolderModal"
+            @keydown.esc="closeFolderModal"
+        >
+            <section class="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl" role="dialog" aria-labelledby="folder-modal-title">
                 <div class="mb-4 flex items-start justify-between gap-4">
-                    <div>
-                        <h2 class="text-lg font-semibold text-slate-900">
-                            {{ folderModalMode === 'create' ? 'Buat folder' : folderModalMode === 'rename' ? 'Rename folder' : 'Hapus folder' }}
+                    <div class="flex min-w-0 items-center gap-3">
+                        <span
+                            :class="[
+                                'flex h-10 w-10 shrink-0 items-center justify-center rounded-full',
+                                folderModalMode === 'delete' ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-600',
+                            ]"
+                        >
+                            <Trash2 v-if="folderModalMode === 'delete'" class="h-5 w-5" />
+                            <FolderPlus v-else-if="folderModalMode === 'create'" class="h-5 w-5" />
+                            <PencilLine v-else class="h-5 w-5" />
+                        </span>
+                        <h2 id="folder-modal-title" class="text-lg font-semibold text-slate-900">
+                            {{ folderModalMode === 'create' ? 'Folder baru' : folderModalMode === 'rename' ? 'Ganti nama folder' : 'Hapus folder?' }}
                         </h2>
-                        <p class="mt-1 text-sm text-slate-500">
-                            {{
-                                folderModalMode === 'delete'
-                                    ? 'Formulir di dalam folder tidak dihapus, hanya dikeluarkan dari folder.'
-                                    : 'Folder membantu mengelompokkan formulir di beranda.'
-                            }}
-                        </p>
                     </div>
-                    <button type="button" class="rounded-full p-1 text-slate-500 hover:bg-slate-100" @click="closeFolderModal">
+                    <button type="button" aria-label="Tutup" class="rounded-full p-1 text-slate-500 hover:bg-slate-100" @click="closeFolderModal">
                         <X class="h-5 w-5" />
                     </button>
                 </div>
 
                 <form class="space-y-4" @submit.prevent="submitFolderModal">
-                    <label v-if="folderModalMode !== 'delete'" class="block">
-                        <span class="text-sm font-semibold text-slate-700">Nama folder</span>
+                    <div v-if="folderModalMode !== 'delete'">
                         <input
+                            ref="folderNameField"
                             v-model="folderNameInput"
                             type="text"
-                            class="mt-2 h-11 w-full rounded-xl border border-slate-300 px-3 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
-                            placeholder="Mis. Client Work"
-                            autofocus
+                            maxlength="80"
+                            aria-label="Nama folder"
+                            :aria-invalid="Boolean(folderNameError)"
+                            :class="[
+                                'h-11 w-full rounded-xl border px-3 text-sm outline-none focus:ring-2',
+                                folderNameError
+                                    ? 'border-red-300 focus:border-red-500 focus:ring-red-100'
+                                    : 'border-slate-300 focus:border-emerald-500 focus:ring-emerald-100',
+                            ]"
+                            placeholder="Nama folder"
+                            @input="folderNameError = ''"
                         />
-                    </label>
+                        <p v-if="folderNameError" class="mt-1.5 text-xs font-semibold text-red-600" role="alert">{{ folderNameError }}</p>
+                        <p v-else-if="folderModalMode === 'create'" class="mt-1.5 text-xs text-slate-500">Misalnya Kelas 7, PTS Ganjil, atau Arsip 2025.</p>
+                    </div>
 
-                    <label v-else class="block">
-                        <span class="text-sm font-semibold text-slate-700">Ketik nama folder untuk konfirmasi</span>
-                        <span class="mt-1 block rounded-lg bg-red-50 px-3 py-2 text-sm font-bold text-red-700">{{ selectedFolder?.name }}</span>
-                        <input
-                            v-model="folderDeleteConfirmation"
-                            type="text"
-                            class="mt-2 h-11 w-full rounded-xl border border-red-200 px-3 text-sm outline-none focus:border-red-500 focus:ring-2 focus:ring-red-100"
-                            placeholder="Ketik persis nama folder"
-                        />
-                    </label>
+                    <p v-else class="text-sm leading-relaxed text-slate-600">
+                        Folder <span class="font-semibold text-slate-900">{{ selectedFolder?.name }}</span> akan dihapus.
+                        <template v-if="selectedFolder?.formsCount">
+                            {{ selectedFolder.formsCount }} formulir di dalamnya tidak ikut terhapus dan tetap ada di Semua formulir.
+                        </template>
+                        <template v-else>Folder ini kosong.</template>
+                    </p>
 
                     <div class="flex justify-end gap-2">
-                        <button
-                            type="button"
-                            class="rounded-full px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100"
-                            @click="closeFolderModal"
-                        >
+                        <button type="button" class="rounded-full px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100" @click="closeFolderModal">
                             Batal
                         </button>
                         <button
                             type="submit"
-                            :disabled="folderModalMode === 'delete' ? folderDeleteConfirmation !== selectedFolder?.name : !folderNameInput.trim()"
+                            :disabled="folderModalMode !== 'delete' && !folderNameInput.trim()"
                             :class="[
                                 'rounded-full px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40',
                                 folderModalMode === 'delete' ? 'bg-red-600 hover:bg-red-700' : 'bg-emerald-600 hover:bg-emerald-700',
                             ]"
                         >
-                            {{ folderModalMode === 'delete' ? 'Hapus folder' : folderModalMode === 'rename' ? 'Simpan' : 'Buat' }}
+                            {{ folderModalMode === 'delete' ? 'Hapus folder' : folderModalMode === 'rename' ? 'Simpan' : 'Buat folder' }}
+                        </button>
+                    </div>
+                </form>
+            </section>
+        </div>
+
+        <!-- Pindahkan ke folder: pick a folder from the list (or make one), then move. -->
+        <div
+            v-if="formToMove"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4"
+            data-testid="move-folder-modal"
+            @click.self="closeMoveDialog"
+            @keydown.esc="closeMoveDialog"
+        >
+            <section
+                ref="moveDialog"
+                class="flex max-h-[85vh] w-full max-w-sm flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="move-folder-title"
+            >
+                <div class="flex items-start justify-between gap-4 px-5 pb-3 pt-5">
+                    <div class="min-w-0">
+                        <h2 id="move-folder-title" class="text-lg font-semibold text-slate-900">Pindahkan ke folder</h2>
+                        <p class="mt-0.5 truncate text-sm text-slate-500" :title="formToMove.title">{{ formToMove.title }}</p>
+                    </div>
+                    <button type="button" aria-label="Tutup" class="rounded-full p-1 text-slate-500 hover:bg-slate-100" @click="closeMoveDialog">
+                        <X class="h-5 w-5" />
+                    </button>
+                </div>
+
+                <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submitMoveDialog">
+                    <div class="min-h-0 flex-1 overflow-y-auto px-3" role="radiogroup" aria-label="Folder tujuan">
+                        <button
+                            v-for="folder in folders"
+                            :key="folder.id"
+                            type="button"
+                            role="radio"
+                            :aria-checked="moveTarget === folder.id"
+                            :disabled="folder.id === formToMove.folderId"
+                            :class="[
+                                'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition',
+                                moveTarget === folder.id ? 'bg-emerald-50 ring-1 ring-emerald-300' : 'hover:bg-slate-50',
+                                folder.id === formToMove.folderId ? 'cursor-default' : '',
+                            ]"
+                            @click="moveTarget = folder.id"
+                        >
+                            <Folder class="h-5 w-5 shrink-0 fill-emerald-100 text-emerald-600" aria-hidden="true" />
+                            <span class="min-w-0 flex-1">
+                                <span class="block truncate text-sm font-semibold text-slate-800">{{ folder.name }}</span>
+                                <span class="block text-xs text-slate-500">
+                                    {{ folder.id === formToMove.folderId ? 'Folder saat ini' : folder.formsCount ? `${folder.formsCount} formulir` : 'Kosong' }}
+                                </span>
+                            </span>
+                            <Check v-if="moveTarget === folder.id" class="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                        </button>
+
+                        <button
+                            v-if="formToMove.folderId"
+                            type="button"
+                            role="radio"
+                            :aria-checked="moveTarget === 'none'"
+                            :class="[
+                                'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition',
+                                moveTarget === 'none' ? 'bg-emerald-50 ring-1 ring-emerald-300' : 'hover:bg-slate-50',
+                            ]"
+                            @click="moveTarget = 'none'"
+                        >
+                            <ClipboardList class="h-5 w-5 shrink-0 text-slate-500" aria-hidden="true" />
+                            <span class="min-w-0 flex-1">
+                                <span class="block text-sm font-semibold text-slate-800">Tanpa folder</span>
+                                <span class="block text-xs text-slate-500">Keluarkan dari {{ formToMove.folder }}</span>
+                            </span>
+                            <Check v-if="moveTarget === 'none'" class="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+                        </button>
+
+                        <div v-if="moveTarget === 'new'" class="flex items-center gap-3 rounded-xl bg-emerald-50 px-3 py-2 ring-1 ring-emerald-300">
+                            <FolderPlus class="h-5 w-5 shrink-0 text-emerald-600" aria-hidden="true" />
+                            <input
+                                ref="newFolderField"
+                                v-model="newFolderName"
+                                type="text"
+                                maxlength="80"
+                                aria-label="Nama folder baru"
+                                placeholder="Nama folder baru"
+                                class="h-9 min-w-0 flex-1 rounded-lg border border-emerald-200 bg-white px-2.5 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                            />
+                        </div>
+                        <button
+                            v-else
+                            type="button"
+                            class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-emerald-700 transition hover:bg-emerald-50"
+                            @click="chooseNewFolder"
+                        >
+                            <FolderPlus class="h-5 w-5 shrink-0" aria-hidden="true" />
+                            Folder baru
+                        </button>
+                    </div>
+
+                    <p v-if="moveError" class="px-5 pt-3 text-sm font-medium text-rose-600" role="alert" data-testid="move-folder-error">{{ moveError }}</p>
+                    <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
+                        <button type="button" class="rounded-full px-4 py-2 text-sm font-bold text-slate-600 hover:bg-slate-100" @click="closeMoveDialog">
+                            Batal
+                        </button>
+                        <button
+                            type="submit"
+                            :disabled="!canMoveForm"
+                            data-testid="move-folder-submit"
+                            class="rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                            Pindahkan
                         </button>
                     </div>
                 </form>

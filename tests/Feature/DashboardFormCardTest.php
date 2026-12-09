@@ -59,16 +59,17 @@ test('a card shows its whole title, its status by the ⋮, and the other details
 test('the ⋮ menus of forms and folders open over the page, and scroll when the screen is short', function () {
     $dashboard = File::get(resource_path('js/pages/Dashboard.vue'));
 
-    // Both menus are DropdownMenus (drawn over the page, turned upwards near the bottom of the screen),
-    // which leave the page scrolling and scroll themselves when they are taller than the room they have.
-    expect(substr_count($dashboard, ':modal="false"'))->toBe(2)
-        ->and(substr_count($dashboard, 'max-h-[var(--radix-dropdown-menu-content-available-height)]'))->toBe(2)
+    // The menus (of a form, of a folder, of the folder open) are DropdownMenus (drawn over the page, turned upwards
+    // near the bottom of the screen), which leave the page scrolling and scroll themselves when taller than their room.
+    expect(substr_count($dashboard, ':modal="false"'))->toBe(3)
+        ->and(substr_count($dashboard, 'max-h-[var(--radix-dropdown-menu-content-available-height)]'))->toBe(3)
         // A menu still closing (after Escape, or a click on the next ⋮) clears only itself: clearing
         // the shared one shut the menu just opened, so it took a second click.
         ->and($dashboard)->toContain(
             '@update:open="(isOpen: boolean) => setFormMenuOpen(form.id, isOpen)"',
             '@update:open="(isOpen: boolean) => setFormInfoOpen(form.id, isOpen)"',
             '@update:open="(isOpen: boolean) => setFolderMenuOpen(folder.id, isOpen)"',
+            '@update:open="(isOpen: boolean) => setFolderMenuOpen(activeFolderFilter!.id, isOpen)"',
             '} else if (openId.value === id) {',
         )
         // No more menus drawn inside a card, where the cards after it could cover them.
@@ -91,4 +92,26 @@ test('the exam start confirmation scrolls inside a wider box that keeps a space 
         // start button says Kerjakan Sekarang, or Mulai Wawancara for an interview.
         ->and($actions)->toContain('startExamError', 'startButtonLabel', 'Kembali')
         ->and($quiz)->toContain("isInterview.value ? 'Mulai Wawancara' : 'Kerjakan Sekarang'");
+});
+
+test('the Beranda shows folders above the forms and a move dialog that lists the folders to pick', function () {
+    $dashboard = File::get(resource_path('js/pages/Dashboard.vue'));
+    $folders = str($dashboard)->after('data-testid="folder-list"')->before('data-testid="folder-breadcrumb"')->toString();
+    $moveDialog = str($dashboard)->after('data-testid="move-folder-modal"')->before('v-if="formToRename"')->toString();
+
+    // One way in: the folder tiles (with how many forms each holds) and a "Folder baru" tile, no folder dropdown.
+    expect($folders)->toContain('openFolder(folder)', "'Kosong'", 'formsCount', 'data-testid="new-folder"', 'dropFormIntoFolder(folder)')
+        ->and($dashboard)->not->toContain('aria-label="Saring folder"', 'aria-label="Kembali ke semua folder"')
+        // Inside a folder: the way back, and the folder's own ⋮; an empty folder says how to fill it.
+        ->and($dashboard)->toContain('data-testid="folder-breadcrumb"', 'Semua formulir', 'data-testid="folder-empty"', 'Folder ini masih kosong')
+        // On Beranda each card names its folder, a click away, unless the folder is a colleague's.
+        ->and($dashboard)->toContain('data-testid="form-folder"', 'ownFolderIds.has(form.folderId)')
+        // Pindahkan ke folder: a list of folders, "Tanpa folder" and a new folder; never a prompt to type a name in.
+        ->and($moveDialog)->toContain('role="radiogroup"', 'Tanpa folder', 'Folder baru', 'Folder saat ini', 'submitMoveDialog')
+        // The keyboard lands in the dialog and goes back to the ⋮; a refused move says why.
+        ->and($moveDialog)->toContain('ref="moveDialog"', 'aria-modal="true"', 'data-testid="move-folder-error"')
+        ->and($dashboard)->toContain(':data-form-menu-trigger="form.id"', "router.reload({ only: ['folders'] })")
+        ->and($dashboard)->not->toContain('window.prompt')
+        // Deleting a folder says its forms stay, without typing its name to confirm.
+        ->and($dashboard)->toContain('tidak ikut terhapus')->not->toContain('folderDeleteConfirmation');
 });

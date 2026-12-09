@@ -14,7 +14,8 @@ export interface DocxGuideSample {
 }
 
 defineProps<{
-    title: string;
+    /** A heading of its own; left out inside an article that already has one. */
+    title?: string;
     samples: DocxGuideSample[];
 }>();
 
@@ -76,7 +77,7 @@ const sampleAnchor = (index: number) => `docx-type-${index + 1}`;
 
 <template>
     <div>
-        <div class="flex items-start gap-3 border-b border-slate-100 pb-4">
+        <div v-if="title" class="flex items-start gap-3 border-b border-slate-100 pb-4">
             <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-sky-50 text-sky-600">
                 <FileText class="h-5 w-5" />
             </div>
@@ -86,7 +87,7 @@ const sampleAnchor = (index: number) => `docx-type-${index + 1}`;
             </div>
         </div>
 
-        <div class="mt-6 space-y-8 text-sm leading-relaxed text-slate-700">
+        <div :class="['space-y-8 text-sm leading-relaxed text-slate-700', title ? 'mt-6' : '']">
             <div class="flex flex-col gap-3 rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4 sm:flex-row sm:items-center">
                 <p class="flex-1 text-sm text-indigo-950">
                     Templat berisi 15 contoh soal, satu untuk setiap tipe. Unduh, ganti contohnya dengan soal Anda, lalu impor di editor:

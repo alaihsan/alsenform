@@ -202,6 +202,49 @@ test('authenticated users can create a folder', function () {
     ]);
 });
 
+test('a form is moved into a new folder made from the name typed in the move dialog', function () {
+    $user = User::factory()->create();
+    $quizForm = QuizForm::factory()->for($user)->create();
+
+    $this->actingAs($user)->patch(route('forms.folder', $quizForm), [
+        'folder' => '  Kelas 9  ',
+    ])->assertRedirect(route('dashboard'));
+
+    $folder = QuizFolder::query()->whereBelongsTo($user)->sole();
+
+    expect($folder->name)->toBe('Kelas 9')
+        ->and($quizForm->refresh()->quiz_folder_id)->toBe($folder->id)
+        ->and($quizForm->folder)->toBe('Kelas 9');
+});
+
+test('a teacher is told in Indonesian when a folder name is taken or missing, while another teacher may reuse it', function () {
+    $user = User::factory()->create();
+    $folder = QuizFolder::factory()->for($user)->create(['name' => 'Kelas 7']);
+    QuizFolder::factory()->for($user)->create(['name' => 'Kelas 8']);
+
+    $this->actingAs($user)->post(route('folders.store'), ['name' => 'Kelas 7'])
+        ->assertSessionHasErrors(['name' => 'Folder dengan nama ini sudah ada.']);
+    $this->actingAs($user)->patch(route('folders.update', $folder), ['name' => 'Kelas 8'])
+        ->assertSessionHasErrors(['name' => 'Folder dengan nama ini sudah ada.']);
+    $this->actingAs($user)->post(route('folders.store'), ['name' => ''])
+        ->assertSessionHasErrors(['name' => 'Nama folder tidak boleh kosong.']);
+    $this->actingAs(User::factory()->create())->post(route('folders.store'), ['name' => 'Kelas 7'])
+        ->assertSessionHasNoErrors();
+});
+
+test('moving a form into a folder deleted in another tab says so in Indonesian and leaves the form where it was', function () {
+    $user = User::factory()->create();
+    $folder = QuizFolder::factory()->for($user)->create(['name' => 'Kelas 7']);
+    $quizForm = QuizForm::factory()->for($user)->for($folder)->create(['folder' => 'Kelas 7']);
+    $deletedFolderId = QuizFolder::factory()->for($user)->create(['name' => 'Arsip'])->id;
+    QuizFolder::query()->whereKey($deletedFolderId)->delete();
+
+    $this->actingAs($user)->patch(route('forms.folder', $quizForm), ['folder_id' => $deletedFolderId])
+        ->assertSessionHasErrors(['folder_id' => 'Folder tujuan sudah tidak ada. Pilih folder lain.']);
+
+    expect($quizForm->refresh()->quiz_folder_id)->toBe($folder->id);
+});
+
 test('authenticated users can rename a folder', function () {
     $user = User::factory()->create();
     $folder = QuizFolder::factory()->for($user)->create([
