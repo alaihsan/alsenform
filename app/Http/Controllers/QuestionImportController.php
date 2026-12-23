@@ -50,8 +50,10 @@ class QuestionImportController extends Controller
                 'message' => $e->getMessage(),
             ], 422);
         } catch (\Exception $e) {
+            report($e);
+
             return response()->json([
-                'message' => 'Terjadi kesalahan saat memproses dokumen Word: '.$e->getMessage(),
+                'message' => 'Terjadi kesalahan saat memproses dokumen Word. Admin dapat melihat penyebabnya di Laporan → Galat Server.',
             ], 500);
         }
     }
@@ -91,8 +93,10 @@ class QuestionImportController extends Controller
                 'message' => $e->getMessage(),
             ], 422);
         } catch (\Exception $e) {
+            report($e);
+
             return response()->json([
-                'message' => 'Terjadi kesalahan saat memproses file ExamView: '.$e->getMessage(),
+                'message' => 'Terjadi kesalahan saat memproses file ExamView. Admin dapat melihat penyebabnya di Laporan → Galat Server.',
             ], 500);
         }
     }
@@ -124,8 +128,10 @@ class QuestionImportController extends Controller
                 'message' => $e->getMessage(),
             ], 422);
         } catch (\Exception $e) {
+            report($e);
+
             return response()->json([
-                'message' => 'Terjadi kesalahan saat memproses file Moodle XML: '.$e->getMessage(),
+                'message' => 'Terjadi kesalahan saat memproses file Moodle XML. Admin dapat melihat penyebabnya di Laporan → Galat Server.',
             ], 500);
         }
     }

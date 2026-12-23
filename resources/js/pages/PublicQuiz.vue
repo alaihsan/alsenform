@@ -908,6 +908,7 @@ const requestUnlock = async () => {
             `/forms/${props.quizForm.slug}/unlock-requests`,
             {
                 respondent_identifier: respondentIdentifier,
+                session_token: props.session?.token ?? null,
                 email: email.value || null,
             },
             { timeout: REQUEST_TIMEOUT_MS },

@@ -3,6 +3,7 @@
 use App\Http\Middleware\GzipResponseMiddleware;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\RequestClientHints;
+use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\StaticAssetCacheMiddleware;
 use App\Http\Middleware\TrustLocalProxies;
 use App\Support\ErrorPage;
@@ -25,6 +26,10 @@ $app = Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->replace(TrustProxies::class, TrustLocalProxies::class);
+        $middleware->append(SecurityHeaders::class);
+
+        // A changed password ends every session and "remember me" that was opened with the old one.
+        $middleware->authenticateSessions();
 
         $middleware->web(append: [
             StaticAssetCacheMiddleware::class,

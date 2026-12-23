@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\ImportStudentsRequest;
 use App\Models\User;
 use App\Services\StudentImportService;
 use Illuminate\Http\JsonResponse;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -124,10 +126,10 @@ class UserController extends Controller
         } elseif ($role === 'guru') {
             $rules['nip'] = ['required', 'string', 'max:50', 'unique:users,nip'];
             $rules['email'] = ['nullable', 'string', 'email', 'max:255', 'unique:users,email'];
-            $rules['password'] = ['required', 'string', 'min:6'];
+            $rules['password'] = ['required', 'string', Password::defaults()];
         } else {
             $rules['email'] = ['required', 'string', 'email', 'max:255', 'unique:users,email'];
-            $rules['password'] = ['required', 'string', 'min:6'];
+            $rules['password'] = ['required', 'string', Password::defaults()];
         }
 
         $validated = $request->validate($rules);
@@ -260,7 +262,7 @@ class UserController extends Controller
         Gate::authorize('admin-only');
 
         $validated = $request->validate([
-            'password' => ['required', 'string', 'min:6'],
+            'password' => ['required', 'string', $user->isStudent() ? 'min:6' : Password::defaults()],
         ]);
 
         $user->update([
@@ -276,6 +278,11 @@ class UserController extends Controller
     public function resetPassword(User $user): RedirectResponse
     {
         Gate::authorize('admin-only');
+
+        // The NIS of a teacher or an admin is no secret: their password is never derived from it.
+        if (! $user->isStudent()) {
+            return back()->withErrors(['error' => 'Password default dari NIS hanya untuk akun siswa. Gunakan Ubah Password untuk guru dan admin.']);
+        }
 
         if (empty($user->nis)) {
             return back()->withErrors(['error' => 'Pengguna tidak memiliki NIS untuk membuat password default.']);
@@ -309,30 +316,23 @@ class UserController extends Controller
     /**
      * Preview or execute student import.
      */
-    public function importStudents(Request $request, StudentImportService $service): JsonResponse|RedirectResponse
+    public function importStudents(ImportStudentsRequest $request, StudentImportService $service): JsonResponse|RedirectResponse
     {
         Gate::authorize('admin-only');
 
-        if ($request->has('students') && is_array($request->input('students'))) {
-            $students = $request->input('students');
-            $result = $service->import($students);
+        if ($request->has('students')) {
+            $result = $service->import($request->validated('students'));
 
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => true,
-                    'message' => "Berhasil mengimpor {$result['created']} siswa baru dan memperbarui {$result['updated']} siswa.",
+                    'message' => $service->summary($result),
                     'data' => $result,
                 ]);
             }
 
-            return back()->with('success', "Berhasil mengimpor {$result['created']} siswa baru dan memperbarui {$result['updated']} siswa.");
+            return back()->with('success', $service->summary($result));
         }
-
-        $request->validate([
-            'file' => ['nullable', 'file', 'mimes:csv,txt', 'max:5120'],
-            'text' => ['nullable', 'string', 'max:500000'],
-            'dry_run' => ['nullable', 'boolean'],
-        ]);
 
         $dryRun = $request->boolean('dry_run', false);
 
@@ -363,7 +363,7 @@ class UserController extends Controller
 
         $result = $service->import($parsed['valid']);
 
-        return back()->with('success', "Berhasil mengimpor {$result['created']} siswa baru dan memperbarui {$result['updated']} siswa.");
+        return back()->with('success', $service->summary($result));
     }
 
     /**

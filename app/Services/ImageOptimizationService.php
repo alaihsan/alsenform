@@ -18,6 +18,12 @@ class ImageOptimizationService
     protected int $quality = 82;
 
     /**
+     * A picture with more pixels than this (a few kilobytes can claim to be 50.000 × 50.000) is kept
+     * as sent: opening it would take all of the server's memory.
+     */
+    protected int $maxPixels = 60_000_000;
+
+    /**
      * Optimize an uploaded image and store it in the specified disk/directory.
      * Converts to WebP if supported, or high-efficiency JPEG.
      */
@@ -102,6 +108,11 @@ class ImageOptimizationService
      */
     protected function optimizeWithGd(string $path, string $mime, string $directory, string $disk): ?string
     {
+        $dimensions = @getimagesize($path);
+        if ($dimensions === false || $this->maxPixels < $dimensions[0] * $dimensions[1]) {
+            return null;
+        }
+
         try {
             $image = match ($mime) {
                 'image/jpeg', 'image/jpg' => @imagecreatefromjpeg($path),

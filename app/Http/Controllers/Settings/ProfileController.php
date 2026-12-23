@@ -41,7 +41,8 @@ class ProfileController extends Controller
                     ->get()
             )->map(function ($session) use ($request) {
                 return [
-                    'id' => $session->id,
+                    // Whoever knows the ID of a session is signed in with it: the page gets a stand-in.
+                    'id' => substr(hash('sha256', $session->id), 0, 16),
                     'ip_address' => $session->ip_address,
                     'is_current_device' => $session->id === $request->session()->getId(),
                     'last_active' => DisplayTime::ago(Carbon::createFromTimestamp($session->last_activity)),

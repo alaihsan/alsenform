@@ -26,6 +26,7 @@ import {
 import { useFlashMessages } from '@/composables/useFlashMessages';
 import { useToast } from '@/composables/useToast';
 import SettingsLayout from '@/layouts/settings/Layout.vue';
+import { randomStudentPassword } from '@/lib/randomPassword';
 import axios from 'axios';
 
 interface Student {
@@ -208,8 +209,7 @@ function setPasswordToNisDefault(): void {
 }
 
 function generateRandomPassword(): void {
-    const random6 = Math.floor(100000 + Math.random() * 900000).toString();
-    newPasswordInput.value = random6;
+    newPasswordInput.value = randomStudentPassword();
 }
 
 function submitCustomPassword(): void {

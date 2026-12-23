@@ -24,6 +24,7 @@ class StoreUnlockRequestRequest extends FormRequest
     {
         return [
             'respondent_identifier' => ['required', 'string', 'max:120'],
+            'session_token' => ['nullable', 'string', 'max:100'],
             'email' => ['nullable', 'email', 'max:255'],
         ];
     }

@@ -2,6 +2,7 @@
 import { useFlashMessages } from '@/composables/useFlashMessages';
 import { useToast } from '@/composables/useToast';
 import SettingsLayout from '@/layouts/settings/Layout.vue';
+import { MIN_STAFF_PASSWORD, MIN_STUDENT_PASSWORD, randomStaffPassword, randomStudentPassword } from '@/lib/randomPassword';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import {
@@ -147,8 +148,7 @@ function openAddModal(): void {
 }
 
 function generateAddPassword(): void {
-    const randomPass = Math.floor(100000 + Math.random() * 900000).toString();
-    addForm.password = randomPass;
+    addForm.password = randomStaffPassword();
 }
 
 const calculatedStudentPassword = computed(() => {
@@ -270,9 +270,11 @@ function openPasswordModal(item: UserItem): void {
     isPasswordModalOpen.value = true;
 }
 
+const isManagedUserStudent = computed(() => userToManagePassword.value?.role === 'siswa');
+const minimumPasswordLength = computed(() => (isManagedUserStudent.value ? MIN_STUDENT_PASSWORD : MIN_STAFF_PASSWORD));
+
 function generateRandomPassword(): void {
-    const random6 = Math.floor(100000 + Math.random() * 900000).toString();
-    newPasswordInput.value = random6;
+    newPasswordInput.value = isManagedUserStudent.value ? randomStudentPassword() : randomStaffPassword();
 }
 
 function setPasswordToNisDefault(): void {
@@ -282,8 +284,8 @@ function setPasswordToNisDefault(): void {
 
 function submitCustomPassword(): void {
     if (!userToManagePassword.value) return;
-    if (newPasswordInput.value.length < 6) {
-        showToast('Password minimal 6 karakter.');
+    if (newPasswordInput.value.length < minimumPasswordLength.value) {
+        showToast(`Password minimal ${minimumPasswordLength.value} karakter.`);
         return;
     }
 
@@ -989,8 +991,8 @@ async function executeImport(): Promise<void> {
                                 v-model="addForm.password"
                                 type="text"
                                 required
-                                minlength="6"
-                                placeholder="Minimal 6 karakter"
+                                :minlength="MIN_STAFF_PASSWORD"
+                                :placeholder="`Minimal ${MIN_STAFF_PASSWORD} karakter`"
                                 class="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 font-mono text-xs text-slate-800 transition focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                             />
                             <p v-if="addForm.errors.password" class="mt-1 text-xs text-red-600">{{ addForm.errors.password }}</p>
@@ -1338,10 +1340,10 @@ async function executeImport(): Promise<void> {
                                     class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 hover:text-emerald-700"
                                 >
                                     <Shuffle class="h-3 w-3" />
-                                    <span>Acak (6 Angka)</span>
+                                    <span>{{ isManagedUserStudent ? 'Acak (6 Angka)' : 'Acak' }}</span>
                                 </button>
                                 <button
-                                    v-if="userToManagePassword?.nis"
+                                    v-if="isManagedUserStudent && userToManagePassword?.nis"
                                     type="button"
                                     @click="setPasswordToNisDefault"
                                     class="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
@@ -1355,7 +1357,7 @@ async function executeImport(): Promise<void> {
                             <input
                                 v-model="newPasswordInput"
                                 :type="showPasswordText ? 'text' : 'password'"
-                                placeholder="Masukkan password baru (min. 6 karakter)"
+                                :placeholder="`Masukkan password baru (min. ${minimumPasswordLength} karakter)`"
                                 class="w-full rounded-xl border border-slate-200 py-2.5 pl-3.5 pr-10 font-mono text-xs text-slate-800 transition focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                             />
                             <button

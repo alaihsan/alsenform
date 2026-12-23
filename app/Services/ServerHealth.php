@@ -5,12 +5,15 @@ namespace App\Services;
 use App\Models\ActivityLog;
 use App\Models\QuizSession;
 use App\Models\ServerError;
+use App\Models\User;
 use App\Support\AssetBuild;
 use App\Support\DisplayTime;
 use App\Support\PendingMigrations;
+use Database\Seeders\DatabaseSeeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Redis;
 use Throwable;
 
@@ -54,6 +57,7 @@ class ServerHealth
             $this->build(),
             $this->cicd(),
             $this->environment(),
+            $this->sampleAdmin(),
             $this->logs(),
         ]));
     }
@@ -409,6 +413,30 @@ class ServerHealth
             'PHP '.PHP_VERSION.($workers > 0 ? " · {$workers} worker" : '').' · memori '.ini_get('memory_limit'),
             $isProduction && ! $isDebug ? 'good' : 'warn',
             $isProduction && ! $isDebug ? null : 'Untuk ujian, isi APP_ENV=production dan APP_DEBUG=false di .env (php artisan exam:optimize --production).',
+        );
+    }
+
+    /**
+     * The admin account of the example data still has the password that is written in the source
+     * code. Left out when there is no such account.
+     *
+     * @return array{key: string, label: string, value: string, detail: string|null, tone: 'good'|'warn'|'bad', hint: string|null}|null
+     */
+    protected function sampleAdmin(): ?array
+    {
+        $admin = User::query()->admins()->where('email', DatabaseSeeder::ADMIN_EMAIL)->first();
+
+        if ($admin === null || ! Hash::check(DatabaseSeeder::ADMIN_PASSWORD, $admin->password)) {
+            return null;
+        }
+
+        return $this->check(
+            'sample_admin',
+            'Akun admin bawaan',
+            'Kata sandi belum diganti',
+            $admin->email,
+            'bad',
+            'Kata sandi awal akun ini tertulis di kode aplikasi, jadi siapa pun dapat masuk sebagai admin. Ganti sekarang di Pengguna → Ubah Password.',
         );
     }
 

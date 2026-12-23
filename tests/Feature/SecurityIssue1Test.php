@@ -339,7 +339,7 @@ test('issue 8: a new student goes straight to the dashboard with the default pas
     expect($student->must_change_password)->toBeFalse();
 
     // Student visits the dashboard: no detour to the password page
-    $this->actingAs($student)->get(route('dashboard'))
+    $this->flushSession()->actingAs($student)->get(route('dashboard'))
         ->assertSuccessful();
 
     // Student may still change the password when they like

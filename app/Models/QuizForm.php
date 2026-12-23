@@ -211,9 +211,13 @@ class QuizForm extends Model
         return $this->collaborators()->where('users.id', $userId)->exists();
     }
 
+    /**
+     * The people who edit the exam also skip its token, schedule and limit of attempts, so an
+     * account that has become a student loses this, also for the exams it once wrote or shared.
+     */
     public function canBeEditedBy(?User $user): bool
     {
-        if (! $user) {
+        if (! $user || $user->isStudent()) {
             return false;
         }
 

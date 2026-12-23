@@ -14,6 +14,12 @@ use Illuminate\Validation\ValidationException;
 class LoginRequest extends FormRequest
 {
     /**
+     * Failed logins a minute from one address, whichever accounts they are for. Room for a whole
+     * class behind one router, but not for trying a password on every NIS of the school.
+     */
+    protected const MAX_FAILURES_PER_ADDRESS = 100;
+
+    /**
      * Determine if the user is authorized to make this request.
      */
     public function authorize(): bool
@@ -72,6 +78,7 @@ class LoginRequest extends FormRequest
 
         if (! $attempt) {
             RateLimiter::hit($this->throttleKey());
+            RateLimiter::hit($this->addressThrottleKey());
 
             throw ValidationException::withMessages([
                 'identifier' => trans('auth.failed'),
@@ -88,6 +95,14 @@ class LoginRequest extends FormRequest
      */
     public function ensureIsNotRateLimited(): void
     {
+        if (RateLimiter::tooManyAttempts($this->addressThrottleKey(), self::MAX_FAILURES_PER_ADDRESS)) {
+            event(new Lockout($this));
+
+            throw ValidationException::withMessages([
+                'identifier' => 'Terlalu banyak percobaan masuk yang gagal dari jaringan ini. Coba lagi dalam '.RateLimiter::availableIn($this->addressThrottleKey()).' detik.',
+            ]);
+        }
+
         if (! RateLimiter::tooManyAttempts($this->throttleKey(), 5)) {
             return;
         }
@@ -102,6 +117,14 @@ class LoginRequest extends FormRequest
                 'minutes' => ceil($seconds / 60),
             ]),
         ]);
+    }
+
+    /**
+     * The failed logins from the address of the request.
+     */
+    protected function addressThrottleKey(): string
+    {
+        return 'login-address|'.$this->ip();
     }
 
     /**
