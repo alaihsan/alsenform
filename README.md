@@ -305,7 +305,9 @@ Browser terbuka di halaman pemasangan. Isi nama sekolah, akun admin, dan pilih a
 - **Alamat lokal** (`http://IP-server`) selalu terbuka untuk perangkat di jaringan sekolah. Bila port 80 dipakai program lain, port 2026 atau 8080 dipakai sebagai gantinya.
 - **Domain publik** diatur di **Pengaturan → Alamat Server**, langsung ke server ini (IP publik, port 80 dan 443 terbuka) atau lewat Cloudflare Tunnel. Halaman itu juga memeriksa apakah domainnya benar-benar sampai ke server Anda.
 - **Memperbarui**: `git pull`, lalu `./install.sh` lagi. **Mematikan**: `./install.sh --stop`.
-- Simpan salinan `docker/.env`. Berkas itu berisi kunci dan kata sandi database.
+- **Backup** dibuat setiap malam, atau saat server dinyalakan bila semalam mati. Salin ke folder ini atau disk lain dengan `docker cp falcon-forms-web-1:/app/storage/app/backups ./backup-falcon-forms`.
+- **Email** untuk "Lupa kata sandi" dikirim lewat Gmail: `docker exec -it falcon-forms-web-1 php artisan mail:gmail`.
+- Simpan juga salinan `docker/.env`. Berkas itu berisi kunci dan kata sandi database.
 
 ### Tanpa Docker
 

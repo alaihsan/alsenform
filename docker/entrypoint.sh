@@ -19,4 +19,9 @@ php artisan route:cache >/dev/null
 php artisan event:cache >/dev/null
 [ "$1" != "frankenphp" ] || php artisan view:cache >/dev/null
 
+# Komputer yang dimatikan setiap malam melewatkan jadwal backup, jadi disusul saat menyala.
+case "$*" in
+    *schedule:work*) (php artisan db:backup --if-older-than=20; php artisan files:backup) || true & ;;
+esac
+
 exec "$@"

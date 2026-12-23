@@ -56,7 +56,7 @@ class ServerAddressCheck
 
         return match ($status['state']) {
             CloudflareTunnel::CONNECTED => $this->check('tunnel', 'Cloudflare Tunnel', 'Tersambung', 'good'),
-            CloudflareTunnel::CONNECTING => $this->check('tunnel', 'Cloudflare Tunnel', 'Sedang menyambung', 'warn', 'Tunggu setengah menit, lalu periksa lagi. Tetap begini? Periksa tokennya dan pastikan komputer server tersambung ke internet.'),
+            CloudflareTunnel::STANDBY, CloudflareTunnel::CONNECTING => $this->check('tunnel', 'Cloudflare Tunnel', 'Sedang menyambung', 'warn', 'Tunggu sebentar, diperiksa lagi otomatis. Tetap begini setelah satu menit? Periksa tokennya dan pastikan komputer server tersambung ke internet.'),
             CloudflareTunnel::MISSING_PROGRAM => $this->check('tunnel', 'Cloudflare Tunnel', 'cloudflared belum terpasang', 'bad', 'Pasang cloudflared di komputer server (Mac: brew install cloudflared), lalu jalankan php artisan tunnel:run.'),
             default => $this->check('tunnel', 'Cloudflare Tunnel', 'Belum menyala', 'bad', config('server.is_package')
                 ? 'Jalankan lagi ./install.sh di komputer server.'

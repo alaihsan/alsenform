@@ -27,14 +27,15 @@ class ServerAddress
     }
 
     /**
-     * The IPv4 addresses of this computer on the school network, without loopback.
+     * The IPv4 addresses of this computer on the school network, without loopback. Inside the
+     * package only install.sh knows them: the interfaces there belong to Docker.
      *
      * @return list<string>
      */
     public function lanAddresses(): array
     {
         $configured = array_filter(array_map('trim', explode(',', (string) config('server.lan_addresses'))));
-        $addresses = $configured !== [] ? $configured : $this->interfaceAddresses();
+        $addresses = $configured !== [] || config('server.is_package') ? $configured : $this->interfaceAddresses();
 
         return array_values(array_unique(array_filter(
             $addresses,
@@ -49,7 +50,15 @@ class ServerAddress
      */
     public function lanUrls(Request $request): array
     {
-        return array_map(fn (string $address): string => 'http://'.$address.$this->portSuffix($this->lanPort($request)), $this->lanAddresses());
+        $addresses = $this->lanAddresses();
+
+        // The router gave this computer another address since install.sh ran: this page was opened
+        // on the new one, so that is the one that works.
+        if (config('server.is_package') && $this->isPrivateAddress($request->getHost()) && ! in_array($request->getHost(), $addresses, true)) {
+            $addresses = [$request->getHost()];
+        }
+
+        return array_map(fn (string $address): string => 'http://'.$address.$this->portSuffix($this->lanPort($request)), $addresses);
     }
 
     /**
@@ -100,7 +109,7 @@ class ServerAddress
     public function directProblem(): ?string
     {
         return config('server.is_package') && ! config('server.has_public_ports')
-            ? 'Port 80 atau 443 di komputer ini dipakai program lain. Matikan program itu lalu jalankan ./install.sh lagi, atau pakai Cloudflare Tunnel.'
+            ? 'Port 80 atau 443 di komputer ini dipakai program lain. Matikan program itu, lalu jalankan ./install.sh --port 80. Atau pakai Cloudflare Tunnel.'
             : null;
     }
 
@@ -142,6 +151,13 @@ class ServerAddress
         }
 
         return $this->publicUrl() ?? rtrim((string) config('app.url'), '/');
+    }
+
+    protected function isPrivateAddress(string $host): bool
+    {
+        return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false
+            && ! str_starts_with($host, '127.')
+            && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE) === false;
     }
 
     protected function portSuffix(int $port): string

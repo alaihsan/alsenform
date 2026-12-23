@@ -55,7 +55,8 @@ class ServerHealth
             $this->disk(),
             $this->migrations(),
             $this->build(),
-            $this->cicd(),
+            // The package is updated as a whole by ./install.sh: there is no code to test in it.
+            config('server.is_package') ? null : $this->cicd(),
             $this->environment(),
             $this->sampleAdmin(),
             $this->logs(),
@@ -326,7 +327,7 @@ class ServerHealth
             $pending > 0 ? "{$pending} pembaruan tertunda" : 'Terbaru',
             null,
             $pending > 0 ? 'bad' : 'good',
-            $pending > 0 ? 'Jalankan ulang php artisan lan:serve (memperbarui database otomatis), atau php artisan migrate --force.' : null,
+            $pending > 0 ? $this->updateHint('Jalankan ulang php artisan lan:serve (memperbarui database otomatis), atau php artisan migrate --force.') : null,
         );
     }
 
@@ -344,7 +345,7 @@ class ServerHealth
             $isMissing ? 'Belum di-build' : ($isOutdated ? 'Lebih lama dari kode' : 'Sesuai kode terbaru'),
             $this->commit(),
             $isMissing ? 'bad' : ($isOutdated ? 'warn' : 'good'),
-            $isMissing || $isOutdated ? 'Jalankan npm run build, lalu jalankan ulang server.' : null,
+            $isMissing || $isOutdated ? $this->updateHint('Jalankan npm run build, lalu jalankan ulang server.') : null,
         );
     }
 
@@ -503,12 +504,21 @@ class ServerHealth
         return number_format($bytes, $unit === 0 ? 0 : $precision, ',', '.').' '.$units[$unit];
     }
 
+    protected function updateHint(string $hint): string
+    {
+        return config('server.is_package') ? 'Jalankan lagi ./install.sh di komputer server.' : $hint;
+    }
+
     /**
      * @param  'good'|'warn'|'bad'  $tone
      * @return array{key: string, label: string, value: string, detail: string|null, tone: 'good'|'warn'|'bad', hint: string|null}
      */
     protected function check(string $key, string $label, string $value, ?string $detail, string $tone, ?string $hint): array
     {
+        if ($hint !== null && config('server.is_package')) {
+            $hint = str_replace([' (lan:serve juga membuatnya otomatis setiap hari)', ' (lan:serve juga membuatnya setiap hari)', 'php artisan '], ['', '', 'docker exec falcon-forms-web-1 php artisan '], $hint);
+        }
+
         return compact('key', 'label', 'value', 'detail', 'tone', 'hint');
     }
 }

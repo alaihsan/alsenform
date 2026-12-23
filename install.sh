@@ -87,6 +87,8 @@ lan_addresses() {
             main="$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }')"
             [ -n "$main" ] && ipconfig getifaddr "$main" 2>/dev/null
             for card in en0 en1 en2 en3 en4 en5; do ipconfig getifaddr "$card" 2>/dev/null; done
+        elif ! command -v ip >/dev/null 2>&1; then
+            hostname -I 2>/dev/null | awk '{ print $1 }'
         else
             ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'
             ip -4 -o addr show scope global 2>/dev/null |
@@ -167,6 +169,11 @@ save LAN_ADDRESSES "$(lan_addresses)"
 
 say "Menyiapkan aplikasi. Pertama kali butuh beberapa menit dan koneksi internet."
 compose build web
+
+if $IS_RUNNING; then
+    say "Membuat backup sebelum memperbarui"
+    compose exec -T web php artisan db:backup || printf 'Backup gagal dibuat. Pembaruan tetap dilanjutkan.\n'
+fi
 
 say "Menyalakan layanan"
 if ! compose up --detach --wait --remove-orphans; then

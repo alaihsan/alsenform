@@ -75,7 +75,7 @@ class RunTunnelCommand extends Command
                 $this->info('Cloudflare Tunnel dimatikan dari halaman Alamat Server.');
             }
             $this->stop();
-            $tunnel->forget();
+            $tunnel->record(CloudflareTunnel::STANDBY);
 
             return;
         }

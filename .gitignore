@@ -1,4 +1,5 @@
 /.phpunit.cache
+/backup-falcon-forms
 /docker/.env
 /node_modules
 /public/build

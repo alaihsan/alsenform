@@ -124,3 +124,17 @@ test('a stopped tunnel is worth a look, without stopping the page', function () 
     expect(healthChecks()['online'])->toMatchArray(['value' => 'Tunnel mati', 'tone' => 'warn'])
         ->and(healthChecks()['online']['hint'])->toContain('com.alsenform.tunnel');
 });
+
+test('the one-package server gives the commands that work there, and has no CI/CD', function () {
+    expect(healthChecks())->toHaveKey('cicd');
+
+    config(['server.is_package' => true]);
+    $checks = healthChecks();
+
+    expect($checks)->not->toHaveKey('cicd')
+        ->and($checks['backup']['hint'])->toContain('docker exec falcon-forms-web-1 php artisan db:backup')->not->toContain('lan:serve')
+        ->and($checks['file_backup']['hint'])->toContain('docker exec falcon-forms-web-1 php artisan files:backup')->not->toContain('lan:serve');
+
+    DB::table('migrations')->orderByDesc('id')->limit(1)->delete();
+    expect(healthChecks()['migrations']['hint'])->toBe('Jalankan lagi ./install.sh di komputer server.');
+});

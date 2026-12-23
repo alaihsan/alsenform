@@ -2,6 +2,7 @@
 
 use App\Models\User;
 use App\Services\CloudflareTunnel;
+use App\Services\ServerAddress;
 use App\Support\PublicDns;
 use App\Support\ServerProof;
 use App\Support\ServerSettings;
@@ -45,6 +46,26 @@ test('the page shows the local addresses and never the tunnel token', function (
             ->where('hasTunnelToken', true));
 
     expect($response->getContent())->not->toContain($this->token);
+});
+
+test('the package shows the address that works, never the one Docker uses', function () {
+    $this->actingAs($this->admin);
+    $shown = fn (string $openedOn): array => $this->get("http://{$openedOn}/settings/server-address")->assertOk()->inertiaProps('lanUrls');
+    config(['server.is_package' => true]);
+
+    expect($shown('localhost'))->toBe(['http://192.168.1.20'])
+        ->and($shown('192.168.1.20'))->toBe(['http://192.168.1.20'])
+        // The router gave the server another address after it was installed.
+        ->and($shown('192.168.1.77'))->toBe(['http://192.168.1.77'])
+        // Not an address on the school network.
+        ->and($shown('203.0.113.9'))->toBe(['http://192.168.1.20'])
+        ->and($shown('127.0.0.1'))->toBe(['http://192.168.1.20']);
+
+    // Never enough to write it in an email: the visitor writes the Host header.
+    expect(app(ServerAddress::class)->isOwnHost('192.168.1.77'))->toBeFalse();
+
+    config(['server.lan_addresses' => '']);
+    expect($shown('localhost'))->toBe([]);
 });
 
 test('an admin sets the domain, and turning it off keeps it for later', function () {
@@ -147,7 +168,7 @@ test('the state of the Cloudflare Tunnel is part of the check', function (?strin
 
     $this->travel(2)->minutes();
     expect(($this->checks)()->get('tunnel')['tone'])->toBe('bad');
-})->with([[CloudflareTunnel::CONNECTED, 'good'], [CloudflareTunnel::CONNECTING, 'warn'], [CloudflareTunnel::MISSING_PROGRAM, 'bad'], [null, 'bad']]);
+})->with([[CloudflareTunnel::CONNECTED, 'good'], [CloudflareTunnel::CONNECTING, 'warn'], [CloudflareTunnel::STANDBY, 'warn'], [CloudflareTunnel::MISSING_PROGRAM, 'bad'], [null, 'bad']]);
 
 test('tunnel:run starts cloudflared with the token out of sight, only when it is wanted', function () {
     config(['server.cloudflared' => '/bin/true']);

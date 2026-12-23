@@ -14,6 +14,9 @@ class CloudflareTunnel
 {
     public const OFF = 'off';
 
+    /** tunnel:run is there, and starts the tunnel as soon as it reads that one is wanted. */
+    public const STANDBY = 'standby';
+
     public const CONNECTING = 'connecting';
 
     public const CONNECTED = 'connected';

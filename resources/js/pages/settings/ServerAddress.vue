@@ -73,15 +73,29 @@ const TONES: Record<Tone, { icon: Component; color: string }> = {
     bad: { icon: XCircle, color: 'text-rose-600' },
 };
 
+/** A tunnel that is still connecting is looked at again by itself, for about a minute. */
+const RECHECK_DELAY = 5_000;
+const MAX_RECHECKS = 12;
+let rechecks = 0;
+let recheckTimer: ReturnType<typeof setTimeout> | null = null;
+
 const runCheck = async () => {
     if (isChecking.value) {
         return;
+    }
+    if (recheckTimer) {
+        clearTimeout(recheckTimer);
+        recheckTimer = null;
     }
     isChecking.value = true;
     checkFailed.value = false;
     try {
         const { data } = await axios.post(route('server-address.check'), {}, { timeout: 90_000 });
         checks.value = data.checks;
+        if (checks.value.some((check) => check.key === 'tunnel' && check.tone === 'warn') && rechecks < MAX_RECHECKS) {
+            rechecks++;
+            recheckTimer = setTimeout(() => void runCheck(), RECHECK_DELAY);
+        }
     } catch {
         checkFailed.value = true;
     } finally {
@@ -97,6 +111,7 @@ const save = () => {
             form.public_domain = props.publicDomain ?? '';
             isReplacingToken.value = false;
             checks.value = [];
+            rechecks = 0;
             requestOnlineAddressRefresh();
             if (props.publicMode !== 'off') {
                 void runCheck();
@@ -124,6 +139,9 @@ const copy = async (url: string) => {
     copiedTimer = setTimeout(() => (copied.value = null), 2_000);
 };
 onBeforeUnmount(() => {
+    if (recheckTimer) {
+        clearTimeout(recheckTimer);
+    }
     if (copiedTimer) {
         clearTimeout(copiedTimer);
     }
