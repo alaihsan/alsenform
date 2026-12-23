@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\ServerSettings;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
 
@@ -32,7 +33,7 @@ class CaddySiteCommand extends Command
     /**
      * Execute the console command.
      */
-    public function handle(): int
+    public function handle(ServerSettings $settings): int
     {
         $host = strtolower(trim((string) config('app.lan_host')));
 
@@ -44,7 +45,8 @@ class CaddySiteCommand extends Command
 
         $port = (int) $this->option('port');
         $isHttps = (bool) $this->option('https');
-        $site = $this->site($host, $port, $isHttps);
+        $domain = $settings->publicMode() === ServerSettings::PUBLIC_DIRECT ? $settings->publicDomain() : null;
+        $site = $this->site($host, $port, $isHttps).($domain !== null ? "\n".$this->publicSite($domain, $port) : '');
         $path = $this->option('write');
 
         if (is_string($path) && $path !== '') {
@@ -112,6 +114,25 @@ class CaddySiteCommand extends Command
             # Siswa membuka {$address}; Caddy meneruskannya ke php artisan lan:serve (port {$port}).
             {$address} {{$tls}
             \t# Paket ExamView (64 MB) dan video soal muat; sama dengan batas lan:serve.
+            \trequest_body {
+            \t\tmax_size 80MB
+            \t}
+
+            \treverse_proxy 127.0.0.1:{$port}
+            }
+
+            CADDY;
+    }
+
+    /**
+     * The site of the domain on the internet (Alamat Server › Domain langsung): Caddy gets and
+     * renews its certificate by itself.
+     */
+    public function publicSite(string $domain, int $port): string
+    {
+        return <<<CADDY
+            # Domain publik dari halaman Alamat Server: HTTPS otomatis. Port 80 dan 443 harus sampai ke komputer ini.
+            {$domain} {
             \trequest_body {
             \t\tmax_size 80MB
             \t}

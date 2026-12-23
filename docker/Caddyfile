@@ -1,0 +1,66 @@
+# Web server paket Falcon Forms. Tidak perlu diubah: domain diatur di halaman Alamat Server, dan
+# langsung berlaku tanpa menyalakan ulang apa pun.
+{
+	admin off
+	skip_install_trust
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+	frankenphp
+	on_demand_tls {
+		# Sertifikat hanya dibuat untuk domain yang diisi di Alamat Server.
+		ask http://127.0.0.1/alamat-server/izin-sertifikat
+	}
+}
+
+(falcon-forms) {
+	root * /app/public
+	request_body {
+		max_size 80MB
+	}
+
+	# Hanya index.php yang boleh dijalankan, tidak pernah berkas unggahan.
+	@otherPhp {
+		path *.php *.php/*
+		not path /index.php
+	}
+	handle @otherPhp {
+		respond 404
+	}
+
+	@files {
+		not path */
+		not path *.php
+		file {path}
+	}
+	handle @files {
+		header X-Content-Type-Options nosniff
+		header Cache-Control "public, max-age=604800"
+		@build path /build/* /fonts/*
+		header @build Cache-Control "public, max-age=31536000, immutable"
+		@uploads path /storage/*
+		header @uploads Content-Security-Policy "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox"
+		encode zstd gzip
+		file_server {
+			precompressed br gzip
+		}
+	}
+
+	handle {
+		php_server
+	}
+}
+
+# Jaringan sekolah: semua alamat IP dan nama server ini, tanpa HTTPS.
+http:// {
+	import falcon-forms
+}
+
+# Domain publik: sertifikat dibuat dan diperpanjang otomatis.
+https:// {
+	tls {
+		on_demand
+	}
+	import falcon-forms
+}

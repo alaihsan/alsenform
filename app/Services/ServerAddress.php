@@ -53,6 +53,31 @@ class ServerAddress
     }
 
     /**
+     * The intranet name (LAN_HOST, http://falcon.intranet), or null when none is set up.
+     */
+    public function lanNameUrl(Request $request): ?string
+    {
+        $name = trim((string) config('app.lan_host'));
+
+        return $name !== '' ? 'http://'.$name.$this->portSuffix($this->lanPort($request)) : null;
+    }
+
+    /**
+     * The address of this server on this computer itself, for a command without a visitor.
+     */
+    public function ownUrl(): string
+    {
+        return $this->urlOf('localhost');
+    }
+
+    public function urlOf(string $host): string
+    {
+        $port = config('server.lan_port') ?: config('app.lan_public_port') ?: parse_url((string) config('app.url'), PHP_URL_PORT) ?: 80;
+
+        return "http://{$host}".$this->portSuffix((int) $port);
+    }
+
+    /**
      * The port students open: as configured, else the one this page was opened on (when it was
      * opened on the school network), else 2026 of lan:serve.
      */
@@ -67,6 +92,16 @@ class ServerAddress
         return $request->isSecure() || $request->getHost() === $this->settings->publicDomain()
             ? (int) (parse_url((string) config('app.url'), PHP_URL_PORT) ?: 80)
             : (int) $request->getPort();
+    }
+
+    /**
+     * Why a domain cannot lead straight to this server, or null when nothing here stands in the way.
+     */
+    public function directProblem(): ?string
+    {
+        return config('server.is_package') && ! config('server.has_public_ports')
+            ? 'Port 80 atau 443 di komputer ini dipakai program lain. Matikan program itu lalu jalankan ./install.sh lagi, atau pakai Cloudflare Tunnel.'
+            : null;
     }
 
     /**

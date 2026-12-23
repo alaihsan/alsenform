@@ -211,6 +211,8 @@ class QuizFormPayloads
         $responses = $quizForm->responses()
             ->with(['user:id,name,email,nis,kelas'])
             ->latest()
+            // Two attempts handed in within the same second: the later one first.
+            ->latest('id')
             ->get(['id', 'quiz_form_id', 'quiz_session_id', 'user_id', 'respondent_identifier', 'respondent_name', 'respondent_class', 'respondent_number', 'respondent_school', 'filled_for_respondent', 'email', 'score', 'is_timeout', 'is_auto_submitted', 'late_seconds', 'submit_attempts', 'receipt_hash', 'answers', 'doubtful_question_ids', 'manual_scores', 'question_ids', 'created_at']);
 
         $questions = $this->responseQuestionSummaries(collect(QuizItems::questions($quizForm->questions)), $responses);

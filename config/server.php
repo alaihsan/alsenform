@@ -17,6 +17,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Installer
+    |--------------------------------------------------------------------------
+    |
+    | A server without any account opens the installer (/pasang) by itself, for
+    | who holds the setup code. It closes for good once the admin is made.
+    |
+    */
+
+    'installer' => (bool) env('SERVER_INSTALLER', true),
+
+    /*
+    |--------------------------------------------------------------------------
     | Address On The School Network
     |--------------------------------------------------------------------------
     |
@@ -43,6 +55,9 @@ return [
 
     'is_package' => (bool) env('SERVER_PACKAGE', false),
 
+    // Whether the ports of a domain that leads straight here (80 and 443) are open on the computer.
+    'has_public_ports' => (bool) env('SERVER_PUBLIC_PORTS', false),
+
     /*
     |--------------------------------------------------------------------------
     | Where The Tunnel Leads
@@ -55,6 +70,8 @@ return [
 
     'tunnel_target' => env('TUNNEL_TARGET', 'http://localhost:'.env('SERVER_PORT', 2026)),
 
-    'cloudflared' => env('CLOUDFLARED_BINARY'),
+    'cloudflared' => env('CLOUDFLARED_BINARY', 'cloudflared'),
+
+    'tunnel_metrics' => env('TUNNEL_METRICS_ADDRESS', '127.0.0.1:20242'),
 
 ];

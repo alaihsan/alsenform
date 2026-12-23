@@ -27,7 +27,7 @@ const isStaff = computed<boolean>(() => {
     return !(current.role === 'siswa' || current.role === 'murid' || Boolean(current.nis));
 });
 
-const { configured, url, hasLoaded } = useOnlineAddress(() => isStaff.value);
+const { configured, url, isPermanent, hasLoaded } = useOnlineAddress(() => isStaff.value);
 const isShown = computed<boolean>(() => isStaff.value && hasLoaded.value && configured.value);
 const isOpenedHere = computed<boolean>(() => url.value !== null && window.location.origin === url.value);
 
@@ -120,9 +120,22 @@ onBeforeUnmount(() => {
                 </div>
 
                 <p class="mt-2.5 text-xs leading-relaxed text-slate-500">
-                    Bisa dibuka dari mana saja lewat internet. Alamat ini berganti setiap kali server atau tunnel dijalankan ulang; yang tampil di
-                    sini selalu yang terbaru, jadi salin dari sini. Tautan ujian online ada di tombol Terbitkan pada editor.
+                    <template v-if="isPermanent">Domain sekolah, bisa dibuka dari mana saja lewat internet.</template>
+                    <template v-else>
+                        Bisa dibuka dari mana saja lewat internet. Alamat ini berganti setiap kali server atau tunnel dijalankan ulang; yang tampil di
+                        sini selalu yang terbaru, jadi salin dari sini.
+                    </template>
+                    Tautan ujian online ada di tombol Terbitkan pada editor.
                 </p>
+                <DropdownMenuItem v-if="isAdmin && isPermanent" :as-child="true">
+                    <Link
+                        :href="route('server-address.edit')"
+                        class="mt-2 flex cursor-pointer items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-bold text-indigo-600 hover:text-indigo-700 focus:outline-none"
+                    >
+                        <Globe class="h-3.5 w-3.5" />
+                        Alamat Server &rarr;
+                    </Link>
+                </DropdownMenuItem>
             </template>
 
             <template v-else>
@@ -130,15 +143,16 @@ onBeforeUnmount(() => {
                     Akses internet sedang mati.
                 </p>
                 <p class="mt-2 text-xs leading-relaxed text-slate-500">
-                    Siswa dan guru hanya bisa membuka di jaringan sekolah. Alamat baru muncul di sini dengan sendirinya begitu tunnel menyala lagi.
+                    Siswa dan guru hanya bisa membuka di jaringan sekolah.
+                    {{ isPermanent ? 'Domain sekolah terbuka lagi' : 'Alamat baru muncul di sini' }} dengan sendirinya begitu tunnel menyala lagi.
                 </p>
                 <DropdownMenuItem v-if="isAdmin" :as-child="true">
                     <Link
-                        :href="route('server-health.index')"
+                        :href="route(isPermanent ? 'server-address.edit' : 'server-health.index')"
                         class="mt-2 flex cursor-pointer items-center gap-1.5 rounded-lg px-1 py-1 text-xs font-bold text-indigo-600 hover:text-indigo-700 focus:outline-none"
                     >
                         <Activity class="h-3.5 w-3.5" />
-                        Cara menyalakan: Kesehatan Server &rarr;
+                        Cara menyalakan: {{ isPermanent ? 'Alamat Server' : 'Kesehatan Server' }} &rarr;
                     </Link>
                 </DropdownMenuItem>
             </template>

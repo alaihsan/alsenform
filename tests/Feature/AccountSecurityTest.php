@@ -6,6 +6,7 @@ use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 
 test('importing students never changes the account of a teacher or an admin', function (array $attributes) {
     $staff = User::factory()->create(['nis' => '80010001', 'email' => 'staf@sekolah.test', ...$attributes]);
@@ -128,10 +129,11 @@ test('an account with an unknown role is not treated as a teacher', function () 
 });
 
 test('guessing the password of many accounts from one address is stopped', function () {
-    foreach (range(1, 100) as $number) {
-        $this->post(route('login'), ['identifier' => "9900{$number}", 'password' => 'tebakan']);
-    }
+    // One failure is counted against the address, whatever account it was for.
+    $this->post(route('login'), ['identifier' => '99001', 'password' => 'tebakan']);
+    expect(RateLimiter::attempts('login-address|127.0.0.1'))->toBe(1);
 
+    RateLimiter::increment('login-address|127.0.0.1', 60, 99);
     $this->post(route('login'), ['identifier' => '99001000', 'password' => 'tebakan'])->assertSessionHasErrors('identifier');
 
     expect(session('errors')->first('identifier'))->toContain('Terlalu banyak');

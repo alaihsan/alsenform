@@ -16,6 +16,7 @@ const FRESH_FOR_MS = 10_000;
 
 const configured = ref(false);
 const url = ref<string | null>(null);
+const isPermanent = ref(false);
 const hasLoaded = ref(false);
 
 let users = 0;
@@ -33,6 +34,7 @@ const refresh = (): Promise<void> => {
         .then(({ data }) => {
             configured.value = Boolean(data?.configured);
             url.value = typeof data?.url === 'string' && data.url.startsWith('https://') ? data.url : null;
+            isPermanent.value = Boolean(data?.isPermanent);
             hasLoaded.value = true;
             fetchedAt = Date.now();
         })
@@ -57,6 +59,9 @@ const refreshOnTimer = () => {
         void refresh();
     }
 };
+
+/** Asked again right after an admin changed the address. */
+export const requestOnlineAddressRefresh = (): void => void refresh();
 
 /**
  * @param isEnabled Whether this page may ask (admins and teachers): a student's page never does.
@@ -100,6 +105,8 @@ export function useOnlineAddress(isEnabled: () => boolean = () => true) {
         configured: readonly(configured),
         /** The address now (https://…), or null while the tunnel is stopped or not known yet. */
         url: readonly(url),
+        /** Whether it is the school's own domain, which stays the same. */
+        isPermanent: readonly(isPermanent),
         hasLoaded: readonly(hasLoaded),
         refresh,
     };

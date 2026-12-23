@@ -811,6 +811,41 @@ export const teacherArticles: GuideArticle[] = [
         ],
     },
     {
+        id: 'server-address',
+        title: 'Alamat server: IP lokal & domain',
+        summary: 'Untuk admin: alamat yang dibagikan di sekolah, dan membuka server dari internet dengan domain sendiri.',
+        category: 'kelola',
+        icon: Wifi,
+        adminOnly: true,
+        keywords: ['alamat', 'ip', 'domain', 'internet', 'online', 'https', 'cloudflare', 'tunnel', 'router', 'admin'],
+        action: { label: 'Buka Alamat Server', route: 'server-address.edit' },
+        blocks: [
+            {
+                heading: 'Di sekolah',
+                text: 'Pengaturan › **Alamat Server** menampilkan alamat IP server. Alamat ini selalu terbuka untuk perangkat di Wi-Fi atau jaringan sekolah, juga saat internet mati. Kunci IP-nya di router (DHCP Reservation) agar tidak berganti.',
+            },
+            {
+                heading: 'Dari internet',
+                text: 'Pilih salah satu bila siswa atau guru perlu membuka dari rumah.',
+                items: [
+                    {
+                        title: 'Domain lewat Cloudflare Tunnel',
+                        text: 'Untuk internet sekolah atau rumah. Tidak perlu IP publik dan tidak perlu mengatur router. Tempel perintah dari Cloudflare, tokennya diambil otomatis.',
+                    },
+                    {
+                        title: 'Domain langsung ke server ini',
+                        text: 'Untuk server dengan IP publik. Arahkan domain (catatan DNS jenis A) ke IP itu, lalu HTTPS dibuat otomatis.',
+                    },
+                ],
+            },
+            {
+                heading: 'Sudah terbuka?',
+                text: 'Setelah disimpan, server membuka domain Anda sendiri dan memastikan yang menjawab benar server ini. Langkah yang belum beres diberi tanda silang beserta cara membereskannya.',
+                tip: 'Domain langsung kadang tidak terbuka dari dalam sekolah karena router tidak bisa membuka alamat publiknya sendiri. Di sekolah, pakai alamat IP.',
+            },
+        ],
+    },
+    {
         id: 'server-health',
         title: 'Kesehatan server & catatan galat',
         summary: 'Untuk admin: periksa server sebelum ujian dan baca galat yang terjadi beserta sarannya.',
