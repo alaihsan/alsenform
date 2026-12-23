@@ -8,9 +8,11 @@ use App\Database\PostgresConnection;
 use App\Models\ActivityLog;
 use App\Models\User;
 use App\Services\Addons;
+use App\Services\ServerAddress;
 use App\Support\ActivityRecorder;
 use App\Support\ErrorPage;
 use App\Support\ServerErrorRecorder;
+use App\Support\ServerSettings;
 use Closure;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
@@ -42,6 +44,9 @@ class AppServiceProvider extends ServiceProvider
         // The reference code of a server error, from its report to its error page.
         $this->app->scoped(ServerErrorRecorder::class);
 
+        // The address settings of the server are read from their file once per request.
+        $this->app->scoped(ServerSettings::class);
+
         $this->retryDeadlockedStatements();
     }
 
@@ -64,7 +69,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Gate::define('admin-only', fn (User $user) => (bool) $user->isAdmin());
-        Gate::define('teacher-or-admin', fn (User $user) => (bool) ($user->isAdmin() || $user->role === 'guru' || (! $user->isStudent())));
+        Gate::define('teacher-or-admin', fn (User $user) => (bool) ($user->isAdmin() || $user->role === 'guru'));
 
         $this->configureQuizRateLimiting();
         $this->recordLoginActivity();
@@ -72,12 +77,14 @@ class AppServiceProvider extends ServiceProvider
     }
 
     /**
-     * The email with the link to reset a password, in Indonesian like the rest of the app.
+     * The email with the link to reset a password, in Indonesian like the rest of the app. The link
+     * only ever leads to an address of this server: the Host header comes from whoever asks for the
+     * email, and a link to their own site would hand them the reset token.
      */
     protected function writePasswordResetEmailsInIndonesian(): void
     {
         ResetPassword::toMailUsing(function (CanResetPassword $user, string $token): MailMessage {
-            $url = url(route('password.reset', ['token' => $token, 'email' => $user->getEmailForPasswordReset()], false));
+            $url = app(ServerAddress::class)->rootForLinks(request()).route('password.reset', ['token' => $token, 'email' => $user->getEmailForPasswordReset()], false);
 
             return (new MailMessage)
                 ->subject('Atur ulang kata sandi '.config('app.name'))
@@ -146,6 +153,12 @@ class AppServiceProvider extends ServiceProvider
 
         // Pages that stayed blank: a few per device and minute are plenty for the report.
         RateLimiter::for('page-failures', fn (Request $request): Limit => Limit::perMinute(10)->by('page-failures:'.$request->ip()));
+
+        // Files and recordings students hand in: each may be tens of megabytes.
+        RateLimiter::for('quiz-uploads', fn (Request $request): array => [
+            Limit::perMinute(30)->by('uploads:'.$respondentKey($request)),
+            Limit::perMinute(600)->by('uploads-ip:'.$request->ip()),
+        ]);
 
         RateLimiter::for('quiz-unlock', fn (Request $request): array => [
             Limit::perMinute(5)->by($respondentKey($request)),

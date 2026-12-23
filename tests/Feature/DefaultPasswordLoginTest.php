@@ -23,7 +23,7 @@ test('a student added by the admin is not asked to change the default password',
     $student = User::where('nis', '1234567890')->sole();
     expect($student->must_change_password)->toBeFalse();
 
-    $this->actingAs($student)->get(route('dashboard'))->assertSuccessful();
+    $this->flushSession()->actingAs($student)->get(route('dashboard'))->assertSuccessful();
 });
 
 test('students imported from a CSV file are not asked to change the default password', function (string $route) {
@@ -33,7 +33,7 @@ test('students imported from a CSV file are not asked to change the default pass
 
     expect(User::whereIn('nis', ['2025001122', '2025003344'])->pluck('must_change_password')->all())->toBe([false, false]);
 
-    $this->actingAs(User::where('nis', '2025001122')->sole())->get(route('dashboard'))->assertSuccessful();
+    $this->flushSession()->actingAs(User::where('nis', '2025001122')->sole())->get(route('dashboard'))->assertSuccessful();
 })->with(['students.import', 'users.import-students']);
 
 test('a password reset to the default does not ask the student to change it again', function (string $route) {
@@ -45,7 +45,7 @@ test('a password reset to the default does not ask the student to change it agai
     expect(Hash::check('771122', $student->password))->toBeTrue()
         ->and($student->must_change_password)->toBeFalse();
 
-    $this->actingAs($student)->get(route('dashboard'))->assertSuccessful();
+    $this->flushSession()->actingAs($student)->get(route('dashboard'))->assertSuccessful();
 })->with(['students.reset-password', 'users.reset-password']);
 
 test('a student signs in with the default password and lands on the dashboard', function () {
@@ -58,7 +58,7 @@ test('a student signs in with the default password and lands on the dashboard', 
 test('an account still flagged from before is not sent to the password page', function () {
     $student = User::factory()->create(['role' => 'siswa', 'must_change_password' => true]);
 
-    $this->actingAs($student)->get(route('dashboard'))->assertSuccessful();
+    $this->flushSession()->actingAs($student)->get(route('dashboard'))->assertSuccessful();
     $this->actingAs($student)->getJson(route('dashboard'))->assertSuccessful();
 });
 

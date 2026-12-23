@@ -290,6 +290,27 @@ Sudah dipakai untuk ujian serentak sekitar 200 siswa dengan satu komputer server
 
 ## Instalasi
 
+### Satu paket (disarankan)
+
+Semua layanan ikut terpasang: aplikasi, web server dengan HTTPS otomatis, PostgreSQL, penjadwal, backup malam, dan Cloudflare Tunnel. Yang perlu ada hanya [Docker](https://docs.docker.com/get-started/get-docker/) (di Mac: Docker Desktop).
+
+```bash
+git clone https://github.com/alaihsan/alsenform.git
+cd alsenform
+./install.sh
+```
+
+Browser terbuka di halaman pemasangan. Isi nama sekolah, akun admin, dan pilih apakah server juga dibuka dari internet. Selesai.
+
+- **Alamat lokal** (`http://IP-server`) selalu terbuka untuk perangkat di jaringan sekolah. Bila port 80 dipakai program lain, port 2026 atau 8080 dipakai sebagai gantinya.
+- **Domain publik** diatur di **Pengaturan → Alamat Server**, langsung ke server ini (IP publik, port 80 dan 443 terbuka) atau lewat Cloudflare Tunnel. Halaman itu juga memeriksa apakah domainnya benar-benar sampai ke server Anda.
+- **Memperbarui**: `git pull`, lalu `./install.sh` lagi. **Mematikan**: `./install.sh --stop`.
+- **Backup** dibuat setiap malam, atau saat server dinyalakan bila semalam mati. Salin ke folder ini atau disk lain dengan `docker cp falcon-forms-web-1:/app/storage/app/backups ./backup-falcon-forms`.
+- **Email** untuk "Lupa kata sandi" dikirim lewat Gmail: `docker exec -it falcon-forms-web-1 php artisan mail:gmail`.
+- Simpan juga salinan `docker/.env`. Berkas itu berisi kunci dan kata sandi database.
+
+### Tanpa Docker
+
 ```bash
 git clone https://github.com/alaihsan/alsenform.git
 cd alsenform
@@ -317,14 +338,15 @@ APP_DISPLAY_TIMEZONE=Asia/Jakarta
 
 Untuk MySQL, ganti `DB_CONNECTION=mysql` dan `DB_PORT=3306`, lalu sesuaikan nama pengguna dan passwordnya.
 
-Lalu buat tabel dan akun awal:
+Lalu nyalakan server (lihat [Menjalankan di jaringan sekolah](#menjalankan-di-jaringan-sekolah)) dan buka tautan pemasangan dari perintah ini untuk membuat tabel dan akun admin:
 
 ```bash
-php artisan migrate --seed
-php artisan storage:link
+php artisan app:setup-link
 ```
 
-Seeder membuat akun admin `superadmin@falconforms.test` dengan password `superadmin` (instalasi yang dibuat sebelum berganti nama memakai `superadmin@alsenform.test`). Masuk dengan akun itu, **segera ganti passwordnya**, lalu tambahkan guru dan siswa dari menu Pengguna.
+Lebih suka di Terminal? `php artisan app:install` melakukan hal yang sama.
+
+Untuk pengembangan (`APP_ENV=local`), `php artisan migrate --seed` membuat akun contoh `superadmin@falconforms.test` dengan password `superadmin`. Akun ini tidak dibuat di server sungguhan. Bila server lama Anda masih memakainya, **segera ganti passwordnya**: Kesehatan Server memberi peringatan.
 
 ---
 

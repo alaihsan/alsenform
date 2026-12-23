@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import AlsenformLayout from '@/layouts/AlsenformLayout.vue';
 import { Link, usePage } from '@inertiajs/vue3';
-import { ArrowLeft, BookOpen, KeyRound, UserRound, Users } from 'lucide-vue-next';
+import { ArrowLeft, BookOpen, Globe, KeyRound, UserRound, Users } from 'lucide-vue-next';
 import { computed } from 'vue';
 
 withDefaults(
@@ -38,6 +38,7 @@ const sidebarNavItems = computed(() => [
               },
               { title: 'Kelompok & Kelas', description: 'Kelompok belajar', href: '/cohorts', icon: BookOpen },
           ]),
+    ...(isAdmin.value ? [{ title: 'Alamat Server', description: 'IP lokal & domain', href: '/settings/server-address', icon: Globe }] : []),
 ]);
 
 const currentPath = window.location.pathname;

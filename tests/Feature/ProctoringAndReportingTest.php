@@ -18,6 +18,8 @@ test('proctoring: tab blur lock records blur count and logs timestamps', functio
         'settings' => ['lockOnBlur' => true],
     ]);
 
+    startedAttempt($quizForm, $student);
+
     // First blur lock
     $resp1 = $this->actingAs($student)->postJson(route('forms.responses.lock', ['quizForm' => $quizForm->slug]));
     $resp1->assertOk()->assertJson(['locked' => true]);

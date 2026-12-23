@@ -1,0 +1,104 @@
+# Falcon Forms dalam satu paket. Dijalankan oleh ./install.sh, yang membuat docker/.env.
+name: falcon-forms
+
+x-app: &app
+  image: falcon-forms:local
+  restart: unless-stopped
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment: &app-environment
+    APP_NAME: Falcon Forms
+    APP_ENV: production
+    APP_DEBUG: "false"
+    APP_KEY: ${APP_KEY:?Jalankan ./install.sh}
+    APP_URL: http://localhost:${HTTP_PORT:-80}
+    APP_DISPLAY_TIMEZONE: ${TIMEZONE:-Asia/Jakarta}
+    LAN_HOST: ${LAN_HOST:-}
+    BCRYPT_ROUNDS: "10"
+    LOG_CHANNEL: stack
+    LOG_STACK: daily
+    LOG_LEVEL: info
+    DB_CONNECTION: pgsql
+    DB_HOST: db
+    DB_PORT: "5432"
+    DB_DATABASE: falconforms
+    DB_USERNAME: falconforms
+    DB_PASSWORD: ${DB_PASSWORD:?Jalankan ./install.sh}
+    SESSION_DRIVER: database
+    CACHE_STORE: database
+    QUEUE_CONNECTION: sync
+    SERVER_PACKAGE: "true"
+    SERVER_LAN_ADDRESSES: ${LAN_ADDRESSES:-}
+    SERVER_LAN_PORT: ${HTTP_PORT:-80}
+    SERVER_PUBLIC_PORTS: ${PUBLIC_PORTS:-false}
+    TUNNEL_TARGET: http://localhost:80
+  volumes:
+    - storage:/app/storage
+
+services:
+  web:
+    <<: *app
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - storage:/app/storage
+      - certificates:/data
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1/up"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+
+  # Mengumpulkan ujian yang waktunya habis, dan backup setiap malam.
+  scheduler:
+    <<: *app
+    command: ["php", "artisan", "schedule:work"]
+    healthcheck:
+      disable: true
+    depends_on:
+      web:
+        condition: service_healthy
+
+  # Menyala sendiri bila Cloudflare Tunnel dipilih di halaman Alamat Server.
+  tunnel:
+    <<: *app
+    command: ["php", "artisan", "tunnel:run"]
+    healthcheck:
+      disable: true
+    network_mode: service:web
+    depends_on:
+      web:
+        condition: service_healthy
+        restart: true
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_buffers=256MB"]
+    shm_size: 256mb
+    environment:
+      POSTGRES_DB: falconforms
+      POSTGRES_USER: falconforms
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Jalankan ./install.sh}
+      TZ: ${TIMEZONE:-Asia/Jakarta}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -U falconforms -d falconforms"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  database:
+  storage:
+  certificates:

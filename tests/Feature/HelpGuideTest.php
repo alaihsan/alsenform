@@ -28,9 +28,9 @@ test('every article has its own id and links only to articles and pages that exi
     $source = guideArticlesSource();
     $ids = guideArticleIds();
 
-    expect($ids)->toHaveCount(27)
+    expect($ids)->toHaveCount(28)
         ->and(array_unique($ids))->toHaveCount(count($ids))
-        ->and($ids)->toContain('getting-started', 'folders', 'docx-import', 'proctoring-anti-cheat', 'student-locked', 'server-health');
+        ->and($ids)->toContain('getting-started', 'folders', 'docx-import', 'proctoring-anti-cheat', 'student-locked', 'server-address', 'server-health');
 
     preg_match_all('/related: \[([^\]]+)\]/', $source, $related);
     $relatedIds = collect($related[1])->flatMap(fn (string $list) => str($list)->matchAll("/'([a-z-]+)'/")->all());

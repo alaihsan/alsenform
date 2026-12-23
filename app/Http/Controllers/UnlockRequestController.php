@@ -125,13 +125,14 @@ class UnlockRequestController extends Controller
         abort_unless($quizForm->published_at, 404);
 
         $validated = $request->validated();
+        $respondentIdentifier = $this->respondentOf($request, $quizForm);
         $code = $unlockCode->generate();
 
         // Asking only notifies the teacher; the attempt itself is locked by the lock request.
         $unlockRequest = UnlockRequest::query()->updateOrCreate(
             [
                 'quiz_form_id' => $quizForm->id,
-                'respondent_identifier' => $validated['respondent_identifier'],
+                'respondent_identifier' => $respondentIdentifier,
             ],
             [
                 'email' => $validated['email'] ?? null,
@@ -144,6 +145,33 @@ class UnlockRequestController extends Controller
             'message' => 'Permintaan buka kunci berhasil dikirim.',
             'request' => $unlockRequest->only(['id', 'quiz_form_id', 'respondent_identifier', 'email', 'status']),
         ]);
+    }
+
+    /**
+     * Who asks to be unlocked: the respondent of the attempt the page holds the token of, else the
+     * signed-in account. A guest names only a guest, never the account of a student.
+     */
+    protected function respondentOf(StoreUnlockRequestRequest $request, QuizForm $quizForm): string
+    {
+        $token = $request->validated('session_token');
+        $session = is_string($token) && $token !== ''
+            ? QuizSession::query()->where('quiz_form_id', $quizForm->id)->where('session_token', $token)->first()
+            : null;
+
+        if ($session !== null) {
+            abort_if($session->user_id !== null && $request->user() !== null && $session->user_id !== $request->user()->id, 403);
+
+            return $session->respondent_identifier;
+        }
+
+        if ($request->user() !== null) {
+            return 'user_'.$request->user()->id;
+        }
+
+        $identifier = (string) $request->validated('respondent_identifier');
+        abort_if(str_starts_with($identifier, 'user_'), 403);
+
+        return $identifier;
     }
 
     /**

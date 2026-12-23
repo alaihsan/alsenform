@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Support\MediaUrl;
 use App\Support\RichText;
+use finfo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -13,6 +14,23 @@ use ZipArchive;
 class DocxImportService
 {
     protected const WORD_NAMESPACE = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+    /**
+     * The pictures that are stored, by what their content is. Word also embeds EMF and WMF, which
+     * browsers do not show, and SVG, which can carry scripts.
+     *
+     * @var array<string, string>
+     */
+    protected const RASTER_IMAGE_EXTENSIONS = [
+        'image/png' => 'png',
+        'image/jpeg' => 'jpg',
+        'image/gif' => 'gif',
+        'image/webp' => 'webp',
+        'image/bmp' => 'bmp',
+        'image/x-ms-bmp' => 'bmp',
+        'image/x-bmp' => 'bmp',
+        'image/tiff' => 'tif',
+    ];
 
     /**
      * Word's highlighter colours and the editor's highlighter colour nearest to each.
@@ -334,7 +352,15 @@ class DocxImportService
 
                     $imgData = $zip->getFromName($zipEntryName);
                     if ($imgData !== false && strlen($imgData) > 0) {
-                        $ext = strtolower(pathinfo($targetPath, PATHINFO_EXTENSION)) ?: 'png';
+                        // The stored extension comes from the content, never from the name in the document:
+                        // a file named .svg or .html would run its scripts on this application's address.
+                        $ext = self::RASTER_IMAGE_EXTENSIONS[(string) (new finfo(FILEINFO_MIME_TYPE))->buffer($imgData)] ?? null;
+                        if ($ext === null) {
+                            $this->warnings[] = 'Gambar "'.basename($targetPath).'" dilewati karena formatnya tidak didukung. Ubah menjadi PNG atau JPG di Word, lalu impor ulang.';
+
+                            continue;
+                        }
+
                         $fileName = 'docx_img_'.Str::random(12).'.'.$ext;
                         $storagePath = 'media/docx/'.$fileName;
 

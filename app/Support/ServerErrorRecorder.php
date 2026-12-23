@@ -96,7 +96,7 @@ class ServerErrorRecorder
                 'message' => $this->message($exception),
                 'last_reference' => $reference,
                 'last_method' => $isHttp ? $request->method() : 'CLI',
-                'last_url' => $isHttp ? Str::limit($request->getRequestUri(), 2000, '') : $this->command(),
+                'last_url' => $isHttp ? $this->address($request) : $this->command(),
                 'last_user_id' => $user?->id,
                 'last_seen_at' => $now,
                 // A fault marked as solved that comes back is open again.
@@ -167,6 +167,14 @@ class ServerErrorRecorder
         $message = (string) preg_replace('/\b(password|passwd|pwd|secret|token|key)=\S+/i', '$1=***', $exception->getMessage());
 
         return Str::limit($message !== '' ? $message : '(tanpa pesan)', 2000);
+    }
+
+    /**
+     * The address of the page, without the token of a password reset link in it.
+     */
+    protected function address(Request $request): string
+    {
+        return Str::limit((string) preg_replace('#(/reset-password/)[^/?]+#', '$1***', $request->getRequestUri()), 2000, '');
     }
 
     protected function userOf(Request $request): ?User

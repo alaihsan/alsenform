@@ -203,7 +203,7 @@ Route::get('forms/{quizForm:slug}', [QuizResponseController::class, 'show'])->na
 Route::post('forms/{quizForm:slug}/responses', [QuizResponseController::class, 'store'])->middleware('throttle:quiz-submissions')->name('forms.responses.store');
 Route::post('forms/{quizForm:slug}/start', [QuizResponseController::class, 'start'])->middleware('throttle:quiz-activity')->name('forms.responses.start');
 Route::post('forms/{quizForm:slug}/draft', [QuizResponseController::class, 'saveDraft'])->middleware('throttle:quiz-activity')->name('forms.responses.draft');
-Route::post('forms/{quizForm:slug}/answer-files', [AnswerFileController::class, 'store'])->middleware('throttle:quiz-activity')->name('forms.answer-files.store');
+Route::post('forms/{quizForm:slug}/answer-files', [AnswerFileController::class, 'store'])->middleware('throttle:quiz-uploads')->name('forms.answer-files.store');
 Route::get('forms/{quizForm:slug}/hasil', [QuizResultController::class, 'show'])->name('forms.results');
 
 // Pratinjau: the people who edit the exam close their preview of it and see how long it took.

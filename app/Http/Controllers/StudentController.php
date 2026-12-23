@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\ImportStudentsRequest;
 use App\Models\User;
 use App\Services\StudentImportService;
 use Illuminate\Http\JsonResponse;
@@ -192,32 +193,24 @@ class StudentController extends Controller
     /**
      * Preview or execute student import.
      */
-    public function import(Request $request, StudentImportService $service): JsonResponse|RedirectResponse
+    public function import(ImportStudentsRequest $request, StudentImportService $service): JsonResponse|RedirectResponse
     {
         Gate::authorize('teacher-or-admin');
 
         // Check if pre-parsed students array was submitted directly
-        if ($request->has('students') && is_array($request->input('students'))) {
-            $students = $request->input('students');
-            $result = $service->import($students);
+        if ($request->has('students')) {
+            $result = $service->import($request->validated('students'));
 
             if ($request->wantsJson()) {
                 return response()->json([
                     'success' => true,
-                    'message' => "Berhasil mengimpor {$result['created']} siswa baru dan memperbarui {$result['updated']} siswa.",
+                    'message' => $service->summary($result),
                     'data' => $result,
                 ]);
             }
 
-            return back()->with('success', "Berhasil mengimpor {$result['created']} siswa baru dan memperbarui {$result['updated']} siswa.");
+            return back()->with('success', $service->summary($result));
         }
-
-        // Otherwise parse file or text
-        $request->validate([
-            'file' => ['nullable', 'file', 'mimes:csv,txt', 'max:5120'],
-            'text' => ['nullable', 'string', 'max:500000'],
-            'dry_run' => ['nullable', 'boolean'],
-        ]);
 
         $dryRun = $request->boolean('dry_run', false);
 
@@ -250,7 +243,7 @@ class StudentController extends Controller
 
         $result = $service->import($parsed['valid']);
 
-        return back()->with('success', "Berhasil mengimpor {$result['created']} siswa baru dan memperbarui {$result['updated']} siswa.");
+        return back()->with('success', $service->summary($result));
     }
 
     /**

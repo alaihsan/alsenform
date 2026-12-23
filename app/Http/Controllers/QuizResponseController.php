@@ -938,6 +938,8 @@ class QuizResponseController extends Controller
     /**
      * Lock the attempt after the student left the exam tab or window. Nothing is locked when
      * the teacher has switched the lock off, before the exam starts or after it is handed in.
+     * An attempt is only ever opened by the exam page itself (show() and start()), which hold it
+     * to the schedule, the exam token and the time limit.
      */
     public function lockSession(Request $request, QuizForm $quizForm): JsonResponse
     {
@@ -945,16 +947,6 @@ class QuizResponseController extends Controller
 
         if (! $quizForm->locksOnBlur()) {
             return $this->lockState($quizForm, $session);
-        }
-
-        if ($session === null && $request->user() !== null) {
-            $session = QuizSession::create([
-                'quiz_form_id' => $quizForm->id,
-                'user_id' => $request->user()->id,
-                'respondent_identifier' => 'user_'.$request->user()->id,
-                'session_token' => Str::random(40),
-                'started_at' => now(),
-            ]);
         }
 
         // The page is being closed or reloaded: only noted; it counts once the page is away too long.

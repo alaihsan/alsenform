@@ -40,6 +40,9 @@ class AudioCompressor
     /** Longest wait for ffmpeg; a lesson-long recording is compressed well within it. */
     protected const TIMEOUT_SECONDS = 240;
 
+    /** A playlist sent as a recording must not make the server fetch addresses for its sender. */
+    protected const LOCAL_FILES_ONLY = ['-protocol_whitelist', 'file'];
+
     protected ?string $ffmpeg = null;
 
     protected ?string $ffprobe = null;
@@ -115,7 +118,7 @@ class AudioCompressor
 
         try {
             $result = Process::timeout(30)->run([
-                $ffprobe, '-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-select_streams', 'a:0', $path,
+                $ffprobe, '-v', 'error', ...self::LOCAL_FILES_ONLY, '-print_format', 'json', '-show_format', '-show_streams', '-select_streams', 'a:0', $path,
             ]);
         } catch (Throwable) {
             return null;
@@ -180,6 +183,7 @@ class AudioCompressor
         try {
             $result = Process::timeout(self::TIMEOUT_SECONDS)->run([
                 (string) $this->binary('ffmpeg'), '-hide_banner', '-nostdin', '-loglevel', 'error', '-y',
+                ...self::LOCAL_FILES_ONLY,
                 '-i', $source,
                 '-vn', '-sn', '-dn', '-map_metadata', '-1',
                 '-af', 'highpass=f=60,loudnorm=I=-16:TP=-1.5:LRA=11',

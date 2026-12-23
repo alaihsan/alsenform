@@ -148,6 +148,7 @@ class StudentImportService
      * @return array{
      *     created: int,
      *     updated: int,
+     *     skipped: int,
      *     total: int
      * }
      */
@@ -155,6 +156,7 @@ class StudentImportService
     {
         $created = 0;
         $updated = 0;
+        $skipped = 0;
 
         foreach ($students as $student) {
             $nis = (string) $student['nis'];
@@ -164,6 +166,18 @@ class StudentImportService
             $email = ! empty($student['email']) ? $student['email'] : null;
 
             $existing = User::where('nis', $nis)->first();
+
+            // A NIS can still be on the account of someone who became a teacher or an admin: that
+            // account is never changed here, or its email (and so its password) could be taken over.
+            if ($existing !== null && ! $existing->isStudent()) {
+                $skipped++;
+
+                continue;
+            }
+
+            if ($email !== null && User::query()->where('email', $email)->whereKeyNot($existing?->id)->exists()) {
+                $email = null;
+            }
 
             if ($existing) {
                 $existing->update([
@@ -190,8 +204,20 @@ class StudentImportService
         return [
             'created' => $created,
             'updated' => $updated,
+            'skipped' => $skipped,
             'total' => $created + $updated,
         ];
+    }
+
+    /**
+     * What the import did, for the message on the page.
+     *
+     * @param  array{created: int, updated: int, skipped: int, total: int}  $result
+     */
+    public function summary(array $result): string
+    {
+        return "Berhasil mengimpor {$result['created']} siswa baru dan memperbarui {$result['updated']} siswa."
+            .($result['skipped'] > 0 ? " {$result['skipped']} baris dilewati karena NIS-nya dipakai akun guru atau admin." : '');
     }
 
     /**
